@@ -12,7 +12,7 @@ set -euo pipefail
 readonly APP_NAME="vynip"
 readonly REPO_SLUG="Lcy040109/VynIP"
 readonly REPO_URL="https://github.com/${REPO_SLUG}.git"
-readonly DEFAULT_DOMAIN="ip.xltx4430.top"
+readonly DEFAULT_DOMAIN="ip.040130.xyz"
 readonly DEFAULT_PORT="8080"
 readonly MIN_NODE_MAJOR="24"
 
@@ -394,7 +394,7 @@ configure_nginx_site() {
 
   mkdir -p /etc/nginx/sites-available /etc/nginx/sites-enabled /var/www/certbot
 
-  # 备份已有的 vynip.conf（绝不触碰其他网站如 ip.040130.xyz 的配置）
+  # 备份已有的 vynip.conf（绝不触碰服务器上其他站点的配置）
   local backup_conf=""
   if [[ -f "${NGINX_AVAILABLE}" ]]; then
     backup_conf="$(mktemp)"

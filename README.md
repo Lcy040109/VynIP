@@ -7,14 +7,14 @@
 **一站式 IP 查询与网络环境诊断工具**
 
 <p align="center">
-  <a href="https://ip.xltx4430.top"><img src="https://img.shields.io/badge/Website-ip.xltx4430.top-115FFB?style=flat-square" alt="Website" /></a>
+  <a href="https://ip.040130.xyz/"><img src="https://img.shields.io/badge/Website-ip.040130.xyz-115FFB?style=flat-square" alt="Website" /></a>
   <a href="https://github.com/Lcy040109/VynIP/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Lcy040109/VynIP/ci.yml?style=flat-square&label=CI" alt="CI" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0-01BDDA?style=flat-square" alt="AGPL-3.0" /></a>
   <img src="https://img.shields.io/badge/VPS-Node.js%2024%20%2B%20systemd%20%2B%20Nginx-1F2937?style=flat-square" alt="VPS Native" />
   <img src="https://img.shields.io/badge/Cloudflare-Workers%20%2F%20Pages-F38020?style=flat-square&logo=cloudflareworkers&logoColor=white" alt="Cloudflare Workers" />
 </p>
 
-**中文** · [English](README.en.md) · [官方网站](https://ip.xltx4430.top) · [部署与配置](docs/deploy.md) · [更新日志](CHANGELOG.md)
+**中文** · [English](README.en.md) · [官方网站](https://ip.040130.xyz/) · [部署与配置](docs/deploy.md) · [更新日志](CHANGELOG.md)
 
 </div>
 

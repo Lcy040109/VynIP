@@ -19,7 +19,7 @@ function base(env) {
 }
 
 /** Default Origin header sent to ipbot; override via env.IPBOT_ORIGIN when needed. */
-export const IPBOT_ORIGIN = "https://ip.xltx4430.top";
+export const IPBOT_ORIGIN = "https://ip.040130.xyz";
 
 /**
  * ipbot whitelists partner domains by `Origin`. Override `IPBOT_ORIGIN` via

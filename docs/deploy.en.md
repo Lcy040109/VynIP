@@ -23,11 +23,11 @@ Once installed, invoke `sudo vynip` at any time to open the interactive menu:
 
 - Install / start / stop / restart / service status / live journald logs
 - Update to latest `main` or switch to any tag / commit (atomic release symlinks under `/opt/vynip/releases/` with automatic health-check rollback)
-- Change listening port & configure domain (`ip.xltx4430.top` or custom)
+- Change listening port & configure domain (`ip.040130.xyz` or custom)
 - Issue and auto-renew Let's Encrypt HTTPS certificates via Certbot
 - Backup / restore configuration & clean uninstall
 
-> **Non-destructive isolation**: The script only manages `/etc/nginx/sites-available/vynip.conf`, `/etc/systemd/system/vynip.service`, and `/etc/vynip/vynip.env`. It never modifies existing websites (such as `ip.040130.xyz`), firewall rules, or other running services, and validates Nginx with `nginx -t` before reloading.
+> **Non-destructive isolation**: The script only manages `/etc/nginx/sites-available/vynip.conf`, `/etc/systemd/system/vynip.service`, and `/etc/vynip/vynip.env`. It never modifies existing websites, firewall rules, or other running services, and validates Nginx with `nginx -t` before reloading.
 
 ### 2. Manual Deployment
 

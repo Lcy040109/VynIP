@@ -199,7 +199,7 @@ test("removed DNS endpoints return 404 without querying upstream services", asyn
   );
 });
 const partnerEnv = env;
-const IPBOT_WHITELISTED = "https://ip.xltx4430.top";
+const IPBOT_WHITELISTED = "https://ip.040130.xyz";
 const startPingRequest = (body) =>
   request("/api/ping/start", {
     method: "POST",

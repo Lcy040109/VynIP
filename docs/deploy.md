@@ -23,11 +23,11 @@ curl -fsSL https://raw.githubusercontent.com/Lcy040109/VynIP/main/scripts/vynip.
 
 - **安装 / 启动 / 停止 / 重启 / 状态 / 实时日志**
 - **一键更新至最新版本 & 切换指定版本**（基于 `/opt/vynip/releases/` 原子切换，健康检查失败自动回滚）
-- **修改本地监听端口 & 配置绑定域名**（如 `ip.xltx4430.top`）
+- **修改本地监听端口 & 配置绑定域名**（如 `ip.040130.xyz`）
 - **一键申请并自动续期 Let's Encrypt HTTPS 证书**
 - **备份与恢复配置 / 完整卸载**
 
-> **安全隔离保证**：脚本仅管理 `/etc/nginx/sites-available/vynip.conf`、`/etc/systemd/system/vynip.service` 与 `/etc/vynip/vynip.env`，绝不修改服务器上已有的其他网站配置（如 `ip.040130.xyz`）、防火墙规则或其他端口服务。修改 Nginx 前均通过 `nginx -t` 校验并在失败时自动回滚。
+> **安全隔离保证**：脚本仅管理 `/etc/nginx/sites-available/vynip.conf`、`/etc/systemd/system/vynip.service` 与 `/etc/vynip/vynip.env`，绝不修改服务器上已有的其他网站配置、防火墙规则或其他端口服务。修改 Nginx 前均通过 `nginx -t` 校验并在失败时自动回滚。
 
 ### 2. 手动部署步骤
 
@@ -52,7 +52,7 @@ sudo nano /etc/vynip/vynip.env
 | --- | --- | --- |
 | `HOST` | 本地监听地址 | `127.0.0.1`（配合本机 Nginx） |
 | `PORT` | 本地监听端口 | `8080`（可按需修改，避免端口冲突） |
-| `PUBLIC_ORIGIN` | 访客实际访问的完整源地址 | `https://ip.xltx4430.top` |
+| `PUBLIC_ORIGIN` | 访客实际访问的完整源地址 | `https://ip.040130.xyz` |
 | `TRUSTED_PROXIES` | 可信反代 IP / CIDR，用于识别真实访客 IP | `127.0.0.1,::1` |
 | `TRUST_CF_CONNECTING_IP` | 若 Nginx 前方套了 Cloudflare 代理则设为 `true` | `false` |
 | `TIANDITU_TOKEN` | 可选，天地图密钥（未配置时自动使用 OpenStreetMap） | 留空 |
@@ -80,7 +80,7 @@ location / {
 
 ```bash
 sudo apt-get install -y certbot python3-certbot-nginx
-sudo certbot --nginx -d ip.xltx4430.top --redirect
+sudo certbot --nginx -d ip.040130.xyz --redirect
 sudo systemctl enable --now certbot.timer
 ```
 
@@ -150,7 +150,7 @@ pnpm deploy:pages --branch main
 
 - `TURNSTILE_SITE_KEY`
 - `TURNSTILE_SECRET`
-- `TURNSTILE_HOSTNAMES`（例如 `ip.xltx4430.top`，多域名用英文逗号分隔）
+- `TURNSTILE_HOSTNAMES`（例如 `ip.040130.xyz`，多域名用英文逗号分隔）
 
 可选的第二个无感校验组件：
 
