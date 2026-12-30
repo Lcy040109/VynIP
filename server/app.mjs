@@ -23,6 +23,47 @@ const mime = {
 
 export const normalizeIp = (ip) => ip?.replace(/^::ffff:/i, "") ?? "";
 
+/**
+ * Official Cloudflare reverse-proxy edge CIDRs (https://www.cloudflare.com/ips-v4
+ * & https://www.cloudflare.com/ips-v6). Used ONLY when a request arrives from a
+ * configured local TRUSTED_PROXIES hop (e.g. Nginx on 127.0.0.1) whose
+ * $remote_addr / X-Forwarded-For is a verified Cloudflare proxy hop, so
+ * CF-Connecting-IP can be safely honored without allowing non-CF spoofing.
+ */
+export const CLOUDFLARE_PROXY_CIDRS = [
+  "173.245.48.0/20",
+  "103.21.244.0/22",
+  "103.22.200.0/22",
+  "103.31.4.0/22",
+  "141.101.64.0/18",
+  "108.162.192.0/18",
+  "190.93.240.0/20",
+  "188.114.96.0/20",
+  "197.234.240.0/22",
+  "198.41.128.0/17",
+  "162.158.0.0/15",
+  "104.16.0.0/13",
+  "104.24.0.0/14",
+  "172.64.0.0/13",
+  "131.0.72.0/22",
+  "2400:cb00::/32",
+  "2606:4700::/32",
+  "2803:f800::/32",
+  "2405:b500::/32",
+  "2405:8100::/32",
+  "2a06:98c0::/29",
+  "2c0f:f248::/32",
+].join(",");
+
+const cloudflareProxyBlockList = trustedProxyList(CLOUDFLARE_PROXY_CIDRS);
+
+export function isCloudflareProxyIp(ip) {
+  const clean = normalizeIp(ip?.trim());
+  const ver = isIP(clean);
+  if (!ver) return false;
+  return cloudflareProxyBlockList.check(clean, ver === 6 ? "ipv6" : "ipv4");
+}
+
 export function trustedProxyList(value = "") {
   const list = new BlockList();
   for (const entry of value.split(",").filter((item) => item.trim())) {
@@ -135,7 +176,9 @@ export async function createApp({
   const root = resolve(assets);
   const proxies = trustedProxyList(config.TRUSTED_PROXIES);
   const origin = publicOrigin(config.PUBLIC_ORIGIN);
-  const trustCf = config.TRUST_CF_CONNECTING_IP === "true";
+  const cfMode = (config.TRUST_CF_CONNECTING_IP ?? "auto").trim().toLowerCase();
+  const trustCfAlways = cfMode === "true";
+  const trustCfAuto = cfMode !== "never";
   const securityHeaders = globalHeaders(
     await readFile(resolve(root, "_headers"), "utf8"),
   );
@@ -151,20 +194,32 @@ export async function createApp({
     const trusted =
       isIP(peer) > 0 && proxies.check(peer, isIP(peer) === 6 ? "ipv6" : "ipv4");
     // Never accept a client-supplied Cloudflare identity unless a trusted
-    // proxy is explicitly configured to relay it.
+    // proxy is explicitly configured or the trusted proxy's upstream hop is a
+    // verified Cloudflare reverse-proxy IP.
     const cfIp = normalizeIp(headers.get("CF-Connecting-IP")?.trim());
     headers.delete("CF-Connecting-IP");
     const forwardedIp = normalizeIp(
       headers.get("X-Forwarded-For")?.split(",").at(-1)?.trim(),
     );
+    const realIp = normalizeIp(headers.get("X-Real-IP")?.trim());
+    const proxyHopIp = isIP(forwardedIp)
+      ? forwardedIp
+      : isIP(realIp)
+        ? realIp
+        : "";
     let clientIp = peer;
     let source = "socket";
     if (trusted) {
-      if (trustCf && isIP(cfIp))
+      if (
+        isIP(cfIp) &&
+        (trustCfAlways || (trustCfAuto && isCloudflareProxyIp(proxyHopIp)))
+      ) {
         [clientIp, source] = [cfIp, "cloudflare-proxy"];
-      else if (isIP(forwardedIp))
+      } else if (isIP(forwardedIp)) {
         [clientIp, source] = [forwardedIp, "reverse-proxy"];
-      else {
+      } else if (isIP(realIp)) {
+        [clientIp, source] = [realIp, "reverse-proxy-real-ip"];
+      } else {
         clientIp = undefined;
         source = "reverse-proxy";
         if (!warnedMissingForward) {
@@ -172,7 +227,7 @@ export async function createApp({
           log.warn(
             JSON.stringify({
               event: "proxy_missing_client_ip",
-              hint: "set X-Forwarded-For",
+              hint: "set X-Forwarded-For or X-Real-IP",
             }),
           );
         }

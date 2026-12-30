@@ -175,6 +175,49 @@ test("trusted proxies supply the rightmost forwarded address or, when enabled, C
   assert.match(missing.warnings[0], /proxy_missing_client_ip/);
 });
 
+test("trusted proxy automatically honors CF-Connecting-IP when upstream hop is a verified Cloudflare edge IP and supports X-Real-IP", async () => {
+  const seen = [];
+  await withFetch(geoFetch(seen), async () => {
+    const autoCf = await app({
+      TRUSTED_PROXIES: "127.0.0.1,::1",
+      TRUST_CF_CONNECTING_IP: "false",
+    });
+    // Nginx on 127.0.0.1 forwarding Cloudflare edge IP 172.70.206.29 with CF-Connecting-IP 64.81.38.83
+    const cfResp = await call(autoCf.handle, "/api/me", {
+      peer: "127.0.0.1",
+      headers: {
+        "CF-Connecting-IP": "64.81.38.83",
+        "X-Forwarded-For": "172.70.206.29",
+        "X-Real-IP": "172.70.206.29",
+      },
+    });
+    assert.equal(cfResp.status, 200);
+    assert.equal((await cfResp.json()).ip, "64.81.38.83");
+
+    // Non-Cloudflare upstream hop still rejects spoofed CF-Connecting-IP
+    const spoofResp = await call(autoCf.handle, "/api/me", {
+      peer: "127.0.0.1",
+      headers: {
+        "CF-Connecting-IP": "8.8.8.8",
+        "X-Forwarded-For": "9.9.9.9",
+      },
+    });
+    assert.equal(spoofResp.status, 200);
+    assert.equal((await spoofResp.json()).ip, "9.9.9.9");
+
+    // X-Real-IP fallback when X-Forwarded-For is omitted by Nginx
+    const realIpResp = await call(autoCf.handle, "/api/me", {
+      peer: "127.0.0.1",
+      headers: {
+        "X-Real-IP": "36.213.203.232",
+      },
+    });
+    assert.equal(realIpResp.status, 200);
+    assert.equal((await realIpResp.json()).ip, "36.213.203.232");
+  });
+  assert.deepEqual(seen, ["64.81.38.83", "9.9.9.9", "36.213.203.232"]);
+});
+
 test("HTTPS behind a proxy passes the same-origin check via forwarded proto or PUBLIC_ORIGIN", async () => {
   const post = (handle, extra = {}, peer) =>
     call(handle, "/api/ping/start", {

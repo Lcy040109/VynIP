@@ -425,8 +425,10 @@ server {
         proxy_http_version 1.1;
         proxy_set_header Connection "";
         proxy_set_header Host \$http_host;
+        proxy_set_header X-Real-IP \$remote_addr;
         proxy_set_header X-Forwarded-For \$remote_addr;
         proxy_set_header X-Forwarded-Proto \$scheme;
+        proxy_set_header CF-Connecting-IP \$http_cf_connecting_ip;
         proxy_read_timeout 60s;
         proxy_send_timeout 60s;
         proxy_connect_timeout 10s;
@@ -502,7 +504,7 @@ action_install() {
   set_env_value "HOST" "127.0.0.1"
   set_env_value "PORT" "${port}"
   set_env_value "TRUSTED_PROXIES" "127.0.0.1,::1"
-  set_env_value "TRUST_CF_CONNECTING_IP" "false"
+  set_env_value "TRUST_CF_CONNECTING_IP" "auto"
   if [[ -n "${domain}" ]]; then
     set_env_value "PUBLIC_ORIGIN" "https://${domain}"
   fi
