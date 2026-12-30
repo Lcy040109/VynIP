@@ -198,8 +198,6 @@ test("removed DNS endpoints return 404 without querying upstream services", asyn
     },
   );
 });
-const partnerEnv = env;
-const IPBOT_WHITELISTED = "https://ip.040130.xyz";
 const startPingRequest = (body) =>
   request("/api/ping/start", {
     method: "POST",
@@ -207,22 +205,19 @@ const startPingRequest = (body) =>
     body: JSON.stringify(body),
   });
 
-test("Ping is verified here, then forwarded to ipbot as a whitelisted origin", async () => {
+test("Ping is verified here, then sent directly to official Globalping API", async () => {
   let captured;
   await withFetch(
     mockPingVerification(async (url, init) => {
-      assert.equal(url, "https://api.ipbot.net/api/ping/start");
+      assert.equal(url, "https://api.globalping.io/v1/measurements");
       assert.equal(init.method, "POST");
-      assert.equal(init.headers.Origin, IPBOT_WHITELISTED);
       captured = JSON.parse(init.body);
-      if (captured.nodes?.[0] === "bad")
-        return Response.json({ error: "无效的探测地区" }, { status: 400 });
       return Response.json({ id: "measurement-id-123" });
     }),
     async () => {
       const unverified = await worker.fetch(
         startPingRequest({ host: "example.com", nodes: ["JP:Tokyo"] }),
-        partnerEnv,
+        env,
       );
       assert.equal(unverified.status, 403);
       assert.equal(captured, undefined);
@@ -233,14 +228,18 @@ test("Ping is verified here, then forwarded to ipbot as a whitelisted origin", a
           perRegion: 3,
           verification: pingVerification,
         }),
-        partnerEnv,
+        env,
       );
       assert.equal(response.status, 200);
       assert.equal((await response.json()).id, "measurement-id-123");
       assert.deepEqual(captured, {
-        host: "example.com",
-        regions: ["AS", "EU"],
-        perRegion: 3,
+        type: "ping",
+        target: "example.com",
+        locations: [
+          { continent: "AS", limit: 3 },
+          { continent: "EU", limit: 3 },
+        ],
+        measurementOptions: { packets: 3 },
       });
       const invalid = await worker.fetch(
         startPingRequest({
@@ -248,127 +247,148 @@ test("Ping is verified here, then forwarded to ipbot as a whitelisted origin", a
           nodes: ["bad"],
           verification: pingVerification,
         }),
-        partnerEnv,
+        env,
       );
       assert.equal(invalid.status, 400);
       assert.equal((await invalid.json()).error, "无效的探测地区");
     },
   );
 });
-test("Ping nodes and results come from ipbot; a refused origin is a 502", async () => {
+test("Ping nodes and results come directly from Globalping API", async () => {
   const urls = [];
   await withFetch(
-    async (url, init) => {
+    async (url) => {
       urls.push(url);
-      assert.equal(init.headers.Origin, IPBOT_WHITELISTED);
-      return url.endsWith("/ping/nodes")
-        ? Response.json([{ id: "JP:Tokyo", cc: "jp", city: "Tokyo", name: "Tokyo" }])
-        : Response.json({ id: "measurement-id-123", status: "finished" });
+      return url.endsWith("/probes")
+        ? Response.json([
+            {
+              location: {
+                country: "JP",
+                city: "Tokyo",
+                continent: "AS",
+                asn: 13335,
+                network: "Cloudflare",
+              },
+            },
+          ])
+        : Response.json({
+            id: "measurement-id-123",
+            status: "finished",
+            target: "example.com",
+            results: [
+              {
+                probe: { country: "JP", city: "Tokyo", network: "Cloudflare" },
+                result: {
+                  status: "finished",
+                  stats: { min: 10, avg: 12, max: 15, loss: 0 },
+                },
+              },
+            ],
+          });
     },
     async () => {
-      const nodes = await worker.fetch(request("/api/ping/nodes"), partnerEnv);
+      const nodes = await worker.fetch(request("/api/ping/nodes"), env);
       assert.equal((await nodes.json())[0].id, "JP:Tokyo");
       const result = await worker.fetch(
         request("/api/ping/result/measurement-id-123"),
-        partnerEnv,
+        env,
       );
       assert.equal((await result.json()).status, "finished");
       const invalid = await worker.fetch(
         request("/api/ping/result/short"),
-        partnerEnv,
+        env,
       );
       assert.equal(invalid.status, 400);
     },
   );
   assert.deepEqual(urls, [
-    "https://api.ipbot.net/api/ping/nodes",
-    "https://api.ipbot.net/api/ping/result/measurement-id-123",
+    "https://api.globalping.io/v1/probes",
+    "https://api.globalping.io/v1/measurements/measurement-id-123",
   ]);
   await withFetch(
-    async (url, init) => {
-      assert.equal(init.headers.Origin, "https://tools.example.com");
-      return Response.json({ error: "页面会话已过期，请刷新页面" }, { status: 401 });
-    },
+    async () => Response.json({ error: { message: "upstream down" } }, { status: 503 }),
     async () => {
       const response = await worker.fetch(
         request("/api/ping/result/measurement-id-456"),
-        { ...env, IPBOT_ORIGIN: "https://tools.example.com" },
+        env,
       );
-      // Not whitelisted is an operator problem: no ipbot session message leaks.
       assert.equal(response.status, 502);
     },
   );
 });
-test("WHOIS and network lookups go to ipbot after local input checks", async () => {
+test("WHOIS and network lookups query official RDAP and RIPEstat after local input checks", async () => {
   const urls = [];
   await withFetch(
-    async (url, init) => {
+    async (url) => {
       urls.push(url);
-      assert.equal(init.headers.Origin, IPBOT_WHITELISTED);
-      if (url.includes("/whois/lookup/"))
+      if (url === "https://rdap.org/autnum/15169")
+        return Response.json({ handle: "AS15169", name: "GOOGLE" });
+      if (url.includes("network-info"))
+        return Response.json({ data: { prefix: "8.8.8.0/24", asns: ["15169"] } });
+      if (url.includes("dns-query") && url.includes("8.8.8.8.in-addr.arpa"))
         return Response.json({
-          source: "RDAP · 注册局实时数据",
-          query: "AS15169",
-          data: { handle: "AS15169" },
+          Status: 0,
+          Answer: [{ type: 12, data: "dns.google." }],
         });
-      return Response.json({
-        prefix: "8.8.8.0/24",
-        asns: [{ asn: "15169" }],
-        routeAvailable: true,
-        ptrAvailable: true,
-        validations: [],
-        source: "RIPE RIS / RIPEstat",
-      });
+      if (url.includes("rpki-validation"))
+        return Response.json({ data: { status: "valid" } });
+      if (url.includes("looking-glass"))
+        return Response.json({
+          data: {
+            query_time: "2026-12-30T18:00:00",
+            rrcs: [{ peers: [{ as_path: "3356 15169" }] }],
+          },
+        });
+      return new Response("not found", { status: 404 });
     },
     async () => {
       const whois = await worker.fetch(
         request("/api/whois/lookup/as15169"),
-        partnerEnv,
+        env,
       );
       assert.equal((await whois.json()).data.handle, "AS15169");
       const network = await worker.fetch(
         request("/api/ip/network/8.8.8.8"),
-        partnerEnv,
+        env,
       );
-      assert.equal((await network.json()).prefix, "8.8.8.0/24");
+      const netData = await network.json();
+      assert.equal(netData.prefix, "8.8.8.0/24");
+      assert.equal(netData.ptr, "dns.google");
+      assert.equal(netData.validations[0].status, "valid");
+      assert.equal(netData.topology.observedPaths, 1);
       const path = await worker.fetch(
         request("/api/whois/lookup/example.com%2Fadmin"),
-        partnerEnv,
+        env,
       );
       assert.equal(path.status, 400);
     },
   );
-  assert.deepEqual(urls, [
-    "https://api.ipbot.net/api/whois/lookup/AS15169",
-    "https://api.ipbot.net/api/ip/network/8.8.8.8",
-  ]);
+  assert.equal(urls[0], "https://rdap.org/autnum/15169");
+  assert.ok(urls.some((u) => u.startsWith("https://stat.ripe.net/data/network-info/data.json")));
 });
-test("service status unwraps ipbot's detail and hides its failures", async () => {
+test("service status queries official status pages directly and surfaces upstream failures", async () => {
   await withFetch(
     async (url) => {
-      assert.equal(url, "https://api.ipbot.net/api/status/9");
+      assert.equal(url, "https://status.openai.com/api/v2/summary.json");
       return Response.json({
-        id: "9",
-        status: {
-          status: { indicator: "none", description: "All Systems Operational" },
-          components: [],
-          fetchedAt: "2026-11-20T00:00:00Z",
-          source: "https://status.openai.com",
-        },
-        history: [],
+        page: { updated_at: "2026-12-30T00:00:00Z" },
+        status: { indicator: "none", description: "All Systems Operational" },
+        components: [{ id: "c1", name: "API", status: "operational" }],
+        incidents: [],
       });
     },
     async () => {
-      const response = await worker.fetch(request("/api/status/9"), partnerEnv);
+      const response = await worker.fetch(request("/api/status/9"), env);
       const data = await response.json();
       assert.equal(data.status.indicator, "none");
-      assert.equal(data.source, "https://status.openai.com");
+      assert.equal(data.source, "https://status.openai.com/");
+      assert.equal(data.components[0].name, "API");
     },
   );
   await withFetch(
-    async () => Response.json({ id: "4", error: "官方状态数据暂不可用" }),
+    async () => new Response("upstream error", { status: 503 }),
     async () => {
-      const response = await worker.fetch(request("/api/status/4"), partnerEnv);
+      const response = await worker.fetch(request("/api/status/4"), env);
       assert.equal(response.status, 502);
     },
   );

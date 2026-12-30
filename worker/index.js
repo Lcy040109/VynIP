@@ -3,22 +3,15 @@ import { challengeConfig, verifyChallenge } from "./challenges.js";
 import { cfGeo } from "./geo.js";
 import { clientIp, HttpError, inputJson, json, publicIp } from "./http.js";
 import { siteIcon } from "./icons.js";
-import {
-  geoIp,
-  ipNetwork,
-  ipProfile,
-  lookupIp,
-  lookupRegistration,
-  pingNodes,
-  pingResult,
-  serviceStatus,
-  startPing,
-} from "./ipbot.js";
+import { geoIp, ipProfile, lookupIp } from "./ipbot.js";
 import { mapConfig } from "./map.js";
+import { directIpNetwork } from "./network.js";
+import { directPingNodes, directPingResult, directStartPing } from "./ping.js";
 import { rateLimit } from "./rate-limit.js";
 import services from "./services.json";
+import { directServiceStatus } from "./status.js";
 import { tlsFingerprint } from "./tls-fingerprint.js";
-import { registrationTarget } from "./whois.js";
+import { directLookupRegistration, registrationTarget } from "./whois.js";
 
 /** @type {ExportedHandler<Env>} */
 export default {
@@ -113,7 +106,7 @@ export default {
         return await cachedJson(
           new URL(`/api/ip/network/${encodeURIComponent(ip)}`, url.origin),
           300,
-          () => ipNetwork(ip, env),
+          () => directIpNetwork(ip),
           (data) =>
             data.routeAvailable &&
             data.ptrAvailable &&
@@ -142,14 +135,14 @@ export default {
         return await cachedJson(
           new URL(`/api/whois/lookup/${encodeURIComponent(query)}`, url.origin),
           3600,
-          () => lookupRegistration(query, env),
+          () => directLookupRegistration(query),
         );
       }
       if (path === "/ping/nodes")
         return await cachedJson(
           new URL("/api/ping/nodes", url.origin),
           300,
-          () => pingNodes(env),
+          () => directPingNodes(env),
           (data) => data.length > 0,
         );
       if (path === "/ping/start") {
@@ -169,10 +162,10 @@ export default {
         );
         if (!verification.success)
           throw new HttpError(403, verification.message);
-        return json(await startPing(input, env));
+        return json(await directStartPing(input, env));
       }
       if (path.startsWith("/ping/result/"))
-        return json(await pingResult(path.slice(13), env));
+        return json(await directPingResult(path.slice(13), env));
       if (path.startsWith("/status/")) {
         const service = services.find((s) => s.id === path.slice(8));
         if (!service) throw new HttpError(404, "未知服务");
@@ -184,7 +177,7 @@ export default {
         return await cachedJson(
           new URL(`/api/status/${service.id}`, url.origin),
           60,
-          () => serviceStatus(service.id, env),
+          () => directServiceStatus(service.id),
           (data) => Boolean(data.status?.indicator),
         );
       }
