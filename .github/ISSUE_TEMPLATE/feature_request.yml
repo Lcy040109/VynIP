@@ -1,0 +1,11 @@
+name: Feature Request
+description: Suggest an improvement or new feature for VynIP
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Feature Description / 功能建议
+      placeholder: Describe the feature and the problem it solves.
+    validations:
+      required: true

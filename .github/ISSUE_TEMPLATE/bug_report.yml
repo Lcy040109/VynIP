@@ -1,0 +1,30 @@
+name: Bug Report
+description: Report a bug or issue in VynIP
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: deployment
+    attributes:
+      label: Deployment Mode / 部署方式
+      options:
+        - VPS Native (Node.js + systemd + Nginx)
+        - Cloudflare Workers
+        - Cloudflare Pages
+        - Local Development
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: Issue Description / 问题描述
+      placeholder: Describe what happened and what you expected. Please redact any private IPs or browser fingerprints in screenshots.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Reproduction Steps / 复现步骤
+      placeholder: |
+        1. Open ...
+        2. Click ...
+        3. Observe ...

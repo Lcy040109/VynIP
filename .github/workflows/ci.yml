@@ -1,0 +1,146 @@
+name: CI & Deploy VynIP
+
+on:
+  pull_request:
+    branches: [main]
+    paths-ignore: ['**.md', 'docs/**', 'LICENSE']
+  push:
+    branches: [main]
+    paths-ignore: ['**.md', 'docs/**', 'LICENSE']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vynip-ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  HUSKY: 0
+  TZ: Asia/Shanghai
+  WRANGLER_SEND_METRICS: false
+  CF_DEPLOY_TARGET: ${{ vars.CF_DEPLOY_TARGET || 'workers' }}
+
+jobs:
+  verify:
+    name: Lint, Build, Test (VPS & Workers)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      deploy_cf: ${{ steps.gate.outputs.deploy_cf }}
+    steps:
+      - name: Decide whether Cloudflare auto-deploy runs
+        id: gate
+        env:
+          DEPLOY_ENABLED: ${{ vars.ENABLE_CF_DEPLOY == 'true' }}
+          DEPLOY_BRANCH: ${{ vars.CF_DEPLOY_BRANCH || github.event.repository.default_branch }}
+        run: |
+          deploy_cf=false
+          if [ "$GITHUB_EVENT_NAME" != "pull_request" ] && [ "$DEPLOY_ENABLED" = "true" ] \
+            && [ "$GITHUB_REF_NAME" = "$DEPLOY_BRANCH" ]; then
+            deploy_cf=true
+          fi
+          echo "deploy_cf=$deploy_cf" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Typecheck and build SPA
+        run: pnpm build
+
+      - name: Run Workers & application test suite
+        run: pnpm test
+
+      - name: Verify Cloudflare Pages bundle
+        run: pnpm build:pages
+
+      - name: Build and smoke-test VPS native server
+        run: |
+          pnpm build:vps
+          test -f dist/index.html
+          test -f .output/server.mjs
+          HOST=127.0.0.1 PORT=18080 PUBLIC_ORIGIN=http://127.0.0.1:18080 node .output/server.mjs &
+          SERVER_PID=$!
+          trap 'kill $SERVER_PID 2>/dev/null || true' EXIT
+
+          for _ in $(seq 1 20); do
+            if curl -fsS http://127.0.0.1:18080/healthz >/dev/null 2>&1; then
+              break
+            fi
+            sleep 0.5
+          done
+
+          expect() {
+            code=$(curl -s -o /dev/null -w '%{http_code}' "${@:2}")
+            [ "$code" = "$1" ] || { echo "::error::$* returned $code (expected $1)"; exit 1; }
+          }
+          expect 200 http://127.0.0.1:18080/healthz
+          expect 200 -H 'Accept: text/html' http://127.0.0.1:18080/
+          expect 200 -H 'Accept: text/html' http://127.0.0.1:18080/ip/1.1.1.1
+          expect 404 http://127.0.0.1:18080/assets/missing.js
+          expect 404 http://127.0.0.1:18080/_headers
+          expect 404 http://127.0.0.1:18080/worker/index.js
+          expect 200 http://127.0.0.1:18080/api/map/config
+          expect 403 -X POST -H 'Origin: https://evil.example' -H 'Content-Type: application/json' \
+            -d '{}' http://127.0.0.1:18080/api/ping/start
+          curl -sI http://127.0.0.1:18080/ | grep -qi '^content-security-policy:'
+          echo "VPS native server smoke test passed."
+
+      - name: Validate VPS management script syntax
+        run: bash -n scripts/vynip.sh
+
+      - name: Upload Cloudflare build artifacts
+        if: steps.gate.outputs.deploy_cf == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: vynip-cf-dist
+          path: |
+            dist
+            dist-pages
+          if-no-files-found: error
+          retention-days: 3
+
+  deploy-cloudflare:
+    name: Deploy to Cloudflare
+    if: needs.verify.outputs.deploy_cf == 'true'
+    needs: [verify]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: production
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@v4
+        with:
+          name: vynip-cf-dist
+      - name: Deploy selected Cloudflare target
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error::Configure CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID in repository or environment secrets."
+            exit 1
+          fi
+          case "$CF_DEPLOY_TARGET" in
+            workers) pnpm exec wrangler deploy --env="" ;;
+            pages) pnpm deploy:pages --branch main ;;
+            *) echo "::error::CF_DEPLOY_TARGET must be workers or pages."; exit 1 ;;
+          esac
