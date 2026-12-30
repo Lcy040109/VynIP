@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useRef } from "react";
 import { Link, Outlet, useLocation } from "react-router-dom";
+import { BrandLogo } from "@/components/brand-logo";
 import { GithubLink, repositoryUrl } from "@/components/github-link";
 import { brand } from "@/config/brand";
 import { HomePageSkeleton } from "@/components/home-page-skeleton";
@@ -73,7 +74,7 @@ export function AppLayout() {
             className="flex items-center gap-1.5 text-sm font-semibold tracking-tight text-foreground"
             aria-label={t("navigation.siteTitle")}
           >
-            <img src="/icon.svg" width="24" height="24" alt="" className="size-6 shrink-0" />
+            <BrandLogo size={24} className="size-6" />
             <span>{brand.name}</span>
           </Link>
           <div className={headerActionsClass}>
@@ -94,13 +95,7 @@ export function AppLayout() {
             aria-label={t("navigation.siteTitle")}
             className="flex h-11 shrink-0 items-center gap-2 rounded-lg text-[0.95rem] font-semibold tracking-tight text-foreground focus-visible:outline-2 focus-visible:outline-ring"
           >
-            <img
-              src="/icon.svg"
-              alt=""
-              width="32"
-              height="32"
-              className="size-6 shrink-0"
-            />
+            <BrandLogo size={28} className="size-6" />
             <span>{brand.name}</span>
           </Link>
           <div className={cn(headerActionsClass, "md:gap-1.5")}>
