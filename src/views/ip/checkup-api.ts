@@ -26,7 +26,13 @@ export interface ScoreFactor {
 export interface CheckDimension {
   id: string;
   label: string;
-  status: "clean" | "risk" | "unavailable" | "timeout" | "insufficient";
+  status:
+    | "clean"
+    | "risk"
+    | "unavailable"
+    | "timeout"
+    | "insufficient"
+    | "not_applicable";
   detail: string;
 }
 

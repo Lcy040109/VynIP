@@ -130,10 +130,55 @@ test("VynIP 2.0.1 scoring refuses to award 100/A on insufficient data and accura
   assert.ok(risky.score.factors.some((f) => f.id === "rpki_invalid"));
 });
 
-test("DNSBL check ignores Spamhaus public-resolver policy codes instead of false-positive listings", async () => {
+test("IPv6 clean residential IP achieves 100% completeness, complete status, and 100/A uniformly with IPv4", () => {
+  const v6 = evaluateIpCheckup({
+    ip: "240e:3b7:1234::1",
+    geoSources: [
+      { source: "ipwho.is", country: "China", countryCode: "CN", org: "China Telecom" },
+      { source: "ip.sb", country: "China", countryCode: "CN", org: "China Telecom" },
+    ],
+    ipbotProfile: {
+      company_name: "China Telecom",
+      company_type: "isp",
+      asn_kind: "isp",
+      registered_country_code: "cn",
+      isResidential: true,
+      is_datacenter: false,
+      is_vpn: false,
+      is_proxy: false,
+      is_tor: false,
+      risk: { score: 0 },
+    },
+    rdap: { data: { country: "CN", handle: "APNIC-CT" } },
+    network: { asns: ["4134"], prefix: "240e:3b7::/32", validations: [{ asn: "4134", status: "unknown" }] },
+    dnsbl: { supported: false, checked: 0, listedCount: 0, results: [] },
+    tor: { available: true, isTor: false },
+    sourceSummary: [
+      { id: "ipwhois", label: "ipwho.is", ok: true, latencyMs: 50 },
+      { id: "ipsb", label: "ip.sb", ok: true, latencyMs: 60 },
+      { id: "ipbot_geo", label: "ipbot Geo", ok: true, latencyMs: 70 },
+      { id: "ipbot_profile", label: "Profile (ipbot)", ok: true, latencyMs: 120 },
+      { id: "rdap", label: "RDAP / RIR", ok: true, latencyMs: 100 },
+      { id: "ripestat", label: "RIPEstat + DoH PTR", ok: true, latencyMs: 150 },
+      { id: "dnsbl", label: "Public DNSBL", ok: true, latencyMs: 1 },
+      { id: "tor", label: "Tor Exit List", ok: true, latencyMs: 1 },
+    ],
+  });
+  assert.equal(v6.score.scorable, true);
+  assert.equal(v6.score.status, "complete");
+  assert.equal(v6.score.dataCompleteness, 100);
+  assert.equal(v6.score.checkedDimensions, 7);
+  assert.equal(v6.score.totalDimensions, 7);
+  assert.equal(v6.score.purityScore, 100);
+  assert.equal(v6.score.grade, "A");
+  assert.equal(v6.checks.find((c) => c.id === "dnsbl")?.status, "not_applicable");
+  assert.equal(v6.checks.find((c) => c.id === "bgp_rpki")?.status, "clean");
+});
+
+test("DNSBL check ignores public-resolver policy codes instead of false-positive listings", async () => {
   await withFetch(
     async (url) => {
-      if (String(url).includes("zen.spamhaus.org")) {
+      if (String(url).includes("b.barracudacentral.org")) {
         return Response.json({
           Status: 0,
           Answer: [{ type: 1, data: "127.255.255.254" }],
@@ -151,8 +196,8 @@ test("DNSBL check ignores Spamhaus public-resolver policy codes instead of false
       const res = await checkDnsbl("1.1.1.1");
       assert.equal(res.supported, true);
       assert.equal(res.listedCount, 1);
-      const spamhaus = res.results.find((r) => r.id === "spamhaus_zen");
-      assert.equal(spamhaus?.status, "unavailable");
+      const barracuda = res.results.find((r) => r.id === "barracuda");
+      assert.equal(barracuda?.status, "unavailable");
       const spamcop = res.results.find((r) => r.id === "spamcop");
       assert.equal(spamcop?.status, "listed");
     },

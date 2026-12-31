@@ -2,6 +2,19 @@
 
 All notable changes to **VynIP** are documented in this file.
 
+## [2.0.2] - 2026-12-31
+
+### Fixed
+- **Global IP Completeness, Failover & IPv6 Parity (`worker/sources/ip-intel.js`, `worker/whois.js`, `worker/index.js`)**:
+  - Fixed RFC 7482 IPv6 RDAP path encoding bug (preserving literal colons instead of `%3A` which caused HTTP 400 on IPv6 RDAP queries) and added automatic RIPEstat WHOIS/RIR failover when `rdap.org` rate-limits (`429`).
+  - Added keyless `api.ipquery.io` automatic failover for Risk Profile (`is_datacenter`, `is_vpn`, `is_proxy`, `is_tor`, `is_mobile`, `risk_score`) and GeoIP sources.
+  - Replaced permanently open-resolver-blocked DNSBL zones with 6 verified DoH-compatible public DNSBLs (`SpamCop`, `Barracuda`, `SORBS`, `PSBL`, `S5H`, `0spam`), raising IPv4 DNSBL coverage to 6/6.
+  - Excluded non-applicable IPv4-only DNSBL from IPv6 completeness denominator (`not_applicable`) and treated BGP-announced prefixes without RPKI ROA as completed checks rather than `insufficient`, giving IPv4 and IPv6 uniform completeness & scoring standards.
+  - Prevented edge/memory cache pollution by caching `/api/ip/checkup/:target` only when `score.status === "complete"`.
+- **Homepage Cleanup & Unified Gold Perfect-Score Effect**:
+  - Removed duplicate homepage purity and dual-stack cards; integrated unified VynIP score and domestic/overseas IPv4/IPv6 dual-stack status cleanly into existing egress cards.
+  - Synchronized `IpOverviewCard`, `IpDetails` top badge, `IpReputationScale`, `IpCheckupPanel`, Batch Check, and Exported Reports on the exact same score & `complete && 100` gold-effect rule.
+
 ## [2.0.1] - 2026-12-31
 
 ### Fixed

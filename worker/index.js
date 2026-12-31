@@ -127,7 +127,8 @@ export default {
           new URL(`/api/ip/checkup/${encodeURIComponent(rawTarget.toLowerCase())}`, url.origin),
           120,
           () => fullIpCheckup(rawTarget, env),
-          (data) => Boolean(data?.ip && data?.score),
+          // Never cache partial, degraded, or unscorable checkup results.
+          (data) => Boolean(data?.ip && data?.score?.status === "complete"),
         );
       }
       if (path === "/ip/batch") {

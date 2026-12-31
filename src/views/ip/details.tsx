@@ -109,7 +109,7 @@ export function IpDetails({
     queryKey: ["vynip-checkup", d.ip],
     enabled: Boolean(d.ip),
     staleTime: 120_000,
-    retry: false,
+    retry: 1,
     queryFn: ({ signal }) => getIpCheckup(d.ip, signal),
   });
   const checkupScore = checkupQuery.data?.score;
@@ -120,6 +120,10 @@ export function IpDetails({
         : null
       : null;
   const unscorable = checkupScore?.scorable === false;
+  const unifiedProfile = useMemo(
+    () => (checkupScore ? { ...profile, score } : profile),
+    [profile, checkupScore, score],
+  );
   const rpki: Record<string, string> = {
     valid: t("ip.valid"),
     invalid: t("ip.invalid"),
@@ -221,7 +225,7 @@ export function IpDetails({
           </div>
         </div>
         <Suspense fallback={<div className={reputationScaleClass} />}>
-          <IpReputationScale profile={profile} />
+          <IpReputationScale profile={unifiedProfile} />
         </Suspense>
         {search}
         {recent}

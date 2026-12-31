@@ -95,6 +95,12 @@ function checkStatusBadge(status: CheckDimension["status"]) {
           {tr("数据源不可用", "Unavailable")}
         </span>
       );
+    case "not_applicable":
+      return (
+        <span className="shrink-0 text-muted-foreground">
+          {tr("不适用", "N/A")}
+        </span>
+      );
     default:
       return (
         <span className="shrink-0 text-muted-foreground">
@@ -156,7 +162,7 @@ export function IpCheckupPanel({ ip }: { ip: string }) {
     queryKey: ["vynip-checkup", ip],
     enabled: Boolean(ip),
     staleTime: 120_000,
-    retry: false,
+    retry: 1,
     queryFn: ({ signal }) => getIpCheckup(ip, signal),
   });
 

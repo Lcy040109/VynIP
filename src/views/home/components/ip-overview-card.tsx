@@ -50,12 +50,12 @@ export function IpOverviewCard({
         ? classification.data.geo
         : undefined;
 
-  // Unified VynIP 2.0.1 checkup score (shared cache with IP detail page; never defaults to 100 on missing data).
+  // Unified VynIP 2.0.2 checkup score (shared cache with IP detail page; never defaults to 100 on missing data).
   const checkupQuery = useQuery({
     queryKey: ["vynip-checkup", data?.ip ?? ""],
     enabled: Boolean(data?.ip),
     staleTime: 120_000,
-    retry: false,
+    retry: 1,
     queryFn: ({ signal }) => getIpCheckup(data!.ip, signal),
   });
 

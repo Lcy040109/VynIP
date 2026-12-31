@@ -29,7 +29,9 @@ export function registrationTarget(query) {
 function rdapUrlFor(query) {
   if (/^AS(\d+)$/i.test(query))
     return `https://rdap.org/autnum/${query.slice(2)}`;
-  if (isIP(query)) return `https://rdap.org/ip/${encodeURIComponent(query)}`;
+  // IP addresses are validated by publicIp() to contain only [0-9a-fA-F:.];
+  // RFC 7482 requires literal colons in IPv6 RDAP paths (percent-encoding ':' returns 400).
+  if (isIP(query)) return `https://rdap.org/ip/${query}`;
   return `https://rdap.org/domain/${encodeURIComponent(query)}`;
 }
 
