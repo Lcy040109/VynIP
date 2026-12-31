@@ -23,8 +23,9 @@ export async function request<T>(
   url: string,
   init: RequestInit = {},
   mode: ResponseMode = "json",
+  timeoutMs = 12_000,
 ): Promise<T> {
-  const timeout = AbortSignal.timeout(12_000);
+  const timeout = AbortSignal.timeout(timeoutMs);
   const signal = init.signal
     ? AbortSignal.any([init.signal, timeout])
     : timeout;
@@ -68,10 +69,24 @@ export async function request<T>(
   }
 }
 
-export function endpoint<T>(path: string, init?: RequestInit) {
+export interface EndpointOptions extends RequestInit {
+  timeoutMs?: number;
+}
+
+export function endpoint<T>(path: string, init?: EndpointOptions) {
+  const { timeoutMs, ...fetchInit } = init ?? {};
+  const base = (import.meta.env?.VITE_API_BASE_URL ?? "/api").replace(/\/+$/, "");
+  const normalizedPath = path.startsWith("/") ? path : `/${path}`;
+  const url = `${base}${normalizedPath}`;
+  const isRelative = url.startsWith("/");
   return request<T>(
-    `${import.meta.env?.VITE_API_BASE_URL ?? "/api"}${path}`,
-    init,
+    url,
+    {
+      ...(isRelative ? { credentials: "same-origin" as RequestCredentials } : {}),
+      ...fetchInit,
+    },
+    "json",
+    timeoutMs,
   );
 }
 

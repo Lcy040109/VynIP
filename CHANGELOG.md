@@ -2,6 +2,17 @@
 
 All notable changes to **VynIP** are documented in this file.
 
+## [2.0.3] - 2026-12-31
+
+### Fixed
+- **Site-Wide API Same-Origin & Reverse-Proxy Architecture (`server/app.mjs`, `worker/index.js`, `src/lib/network.ts`, `scripts/vynip.sh`)**:
+  - Fixed `403 仅支持同源调用` across all GET and POST APIs (`/api/ip/batch`, `/api/tools/trace/start`, `/api/tools/tcping`, `/api/ping/start`, `/api/v1/vynbox/*`) under Cloudflare direct-origin proxy, local/private Nginx/panel reverse proxies (including missing `Host` or `X-Forwarded-Proto` headers, stale `PUBLIC_ORIGIN`, or Cloudflare Flexible SSL), and Cloudflare Workers/Pages custom domains.
+  - Automatically recognizes verified Cloudflare official edge proxy peers (`162.158.0.0/15`, `172.64.0.0/13`, etc.) so direct Cloudflare-to-VPS traffic resolves real visitor IPs via `CF-Connecting-IP` instead of leaking Cloudflare edge IPs.
+  - Enforces W3C Fetch Metadata `Sec-Fetch-Site: cross-site` immediate rejection while keeping strict foreign-`Origin` and untrusted-peer CSRF protection intact.
+  - Added `PUBLIC_ORIGIN` / `ALLOWED_ORIGINS` env origin support in `worker/index.js` for Workers/Pages parity.
+  - Hardened common frontend `endpoint()` layer (`src/lib/network.ts`) with `credentials: "same-origin"` for relative `/api` requests, trailing-slash normalization, and appropriate timeouts for Batch IP Check (`55s`) and MTR/TCPing (`25s`).
+  - Updated `scripts/vynip.sh` (`ensure_proxy_env_defaults`) to automatically ensure `TRUSTED_PROXIES=127.0.0.1,::1` and `TRUST_CF_CONNECTING_IP=auto` exist during `update` / version switches without overwriting custom settings.
+
 ## [2.0.2] - 2026-12-31
 
 ### Fixed

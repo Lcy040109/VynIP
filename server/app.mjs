@@ -56,12 +56,22 @@ export const CLOUDFLARE_PROXY_CIDRS = [
 ].join(",");
 
 const cloudflareProxyBlockList = trustedProxyList(CLOUDFLARE_PROXY_CIDRS);
+const localProxyBlockList = trustedProxyList(
+  "127.0.0.0/8,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7,fe80::/10",
+);
 
 export function isCloudflareProxyIp(ip) {
   const clean = normalizeIp(ip?.trim());
   const ver = isIP(clean);
   if (!ver) return false;
   return cloudflareProxyBlockList.check(clean, ver === 6 ? "ipv6" : "ipv4");
+}
+
+export function isLocalOrPrivateIp(ip) {
+  const clean = normalizeIp(ip?.trim());
+  const ver = isIP(clean);
+  if (!ver) return false;
+  return localProxyBlockList.check(clean, ver === 6 ? "ipv6" : "ipv4");
 }
 
 export function trustedProxyList(value = "") {
@@ -213,6 +223,25 @@ function safeOriginFromHost(protocol, rawHost) {
   }
 }
 
+function isLoopbackHost(rawHost) {
+  const host = String(rawHost ?? "")
+    .split(",")[0]
+    ?.trim()
+    .toLowerCase();
+  if (!host) return true;
+  try {
+    const parsed = new URL(`http://${host}`);
+    return (
+      parsed.hostname === "localhost" ||
+      parsed.hostname === "127.0.0.1" ||
+      parsed.hostname === "[::1]" ||
+      parsed.hostname === "::1"
+    );
+  } catch {
+    return true;
+  }
+}
+
 export async function createApp({
   assets,
   config = process.env,
@@ -239,9 +268,15 @@ export async function createApp({
     peer = normalizeIp(peer);
     const trusted =
       isIP(peer) > 0 && proxies.check(peer, isIP(peer) === 6 ? "ipv6" : "ipv4");
+    const trustedCloudflarePeer =
+      trustCfAuto && isIP(peer) > 0 && isCloudflareProxyIp(peer);
+    const localOrPrivatePeer = isIP(peer) > 0 && isLocalOrPrivateIp(peer);
+    const trustedProxy = trusted || trustedCloudflarePeer;
+    const proxyOriginEligible = trustedProxy || localOrPrivatePeer;
+
     // Never accept a client-supplied Cloudflare identity unless a trusted
-    // proxy is explicitly configured or the trusted proxy's upstream hop is a
-    // verified Cloudflare reverse-proxy IP.
+    // proxy is explicitly configured, the peer itself is a verified Cloudflare
+    // edge IP, or the trusted proxy's upstream hop is a verified Cloudflare IP.
     const cfIp = normalizeIp(headers.get("CF-Connecting-IP")?.trim());
     headers.delete("CF-Connecting-IP");
     const forwardedIp = normalizeIp(
@@ -255,7 +290,9 @@ export async function createApp({
         : "";
     let clientIp = peer;
     let source = "socket";
-    if (trusted) {
+    if (trustedCloudflarePeer && isIP(cfIp)) {
+      [clientIp, source] = [cfIp, "cloudflare-direct"];
+    } else if (trusted) {
       if (
         isIP(cfIp) &&
         (trustCfAlways || (trustCfAuto && isCloudflareProxyIp(proxyHopIp)))
@@ -280,44 +317,31 @@ export async function createApp({
       }
     }
     if (!target?.startsWith("/")) throw new URIError("Invalid request target");
-    const protocol = trusted ? forwardedProto(headers) : "http";
+    const protocol = proxyOriginEligible ? forwardedProto(headers) : "http";
     const effectiveHost =
-      (trusted ? headers.get("X-Forwarded-Host") : null) ||
+      (proxyOriginEligible ? headers.get("X-Forwarded-Host") : null) ||
       headers.get("Host") ||
       "localhost";
+    const loopbackHost = isLoopbackHost(effectiveHost);
     const derivedOrigin =
       safeOriginFromHost(protocol, effectiveHost) ?? "http://localhost";
     const base = origin ?? derivedOrigin;
     const allowedOrigins = new Set([base, ...extraOrigins]);
-    if (trusted) {
+    if (proxyOriginEligible) {
       allowedOrigins.add(derivedOrigin);
       // Support Cloudflare Flexible SSL / reverse proxies that terminate TLS
       // on the exact same non-loopback hostname before forwarding HTTP locally.
       const httpsSameHost = safeOriginFromHost("https", effectiveHost);
-      if (httpsSameHost) {
-        try {
-          const parsedHttps = new URL(httpsSameHost);
-          if (
-            parsedHttps.hostname &&
-            !["localhost", "127.0.0.1", "[::1]"].includes(parsedHttps.hostname) &&
-            !parsedHttps.port
-          ) {
-            allowedOrigins.add(httpsSameHost);
-          }
-        } catch {
-          // Ignore invalid URL
-        }
+      if (httpsSameHost && !loopbackHost) {
+        allowedOrigins.add(httpsSameHost);
       }
       // Also allow exact-hostname HTTPS upgrade when PUBLIC_ORIGIN has the
-      // same hostname with stale http:// scheme behind a trusted proxy.
+      // same hostname with stale http:// scheme behind a proxy.
       if (origin && origin.startsWith("http://")) {
         try {
           const parsedPub = new URL(origin);
-          if (parsedPub.hostname && !["localhost", "127.0.0.1", "[::1]"].includes(parsedPub.hostname)) {
-            const hostOnly = new URL(derivedOrigin).hostname;
-            if (hostOnly === parsedPub.hostname) {
-              allowedOrigins.add(`https://${parsedPub.hostname}`);
-            }
+          if (parsedPub.hostname && !isLoopbackHost(parsedPub.hostname)) {
+            allowedOrigins.add(`https://${parsedPub.hostname}`);
           }
         } catch {
           // Ignore invalid URL
@@ -334,6 +358,11 @@ export async function createApp({
     request.clientIp = clientIp;
     request.clientIpSource = source;
     request.allowedOrigins = allowedOrigins;
+    request.proxyContext = {
+      trustedProxy: proxyOriginEligible,
+      loopbackHost,
+      hasConfiguredOrigin: Boolean(origin),
+    };
     const response =
       new URL(request.url).pathname === "/healthz"
         ? new Response("ok\n", { headers: { "Cache-Control": "no-store" } })

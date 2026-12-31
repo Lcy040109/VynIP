@@ -34,6 +34,69 @@ import {
   handleVynboxInspect,
 } from "./sources/vynbox.js";
 
+function parseEnvOrigins(env) {
+  const set = new Set();
+  const rawList = [
+    env?.PUBLIC_ORIGIN,
+    ...String(env?.ALLOWED_ORIGINS ?? "").split(","),
+  ];
+  for (const raw of rawList) {
+    const cleaned = String(raw ?? "").trim();
+    if (!cleaned) continue;
+    try {
+      const parsed = new URL(cleaned);
+      if (["http:", "https:"].includes(parsed.protocol) && parsed.pathname === "/")
+        set.add(parsed.origin);
+    } catch {
+      // Ignore malformed configured origins
+    }
+  }
+  return set;
+}
+
+function isAllowedOrigin(request, url, env) {
+  const secFetchSite = request.headers.get("Sec-Fetch-Site")?.trim().toLowerCase();
+  // Always reject browser-enforced cross-site requests immediately.
+  if (secFetchSite === "cross-site") return false;
+
+  const origin = request.headers.get("Origin")?.trim();
+  if (!origin) return true;
+
+  if (origin === url.origin) return true;
+  if (request.allowedOrigins instanceof Set && request.allowedOrigins.has(origin))
+    return true;
+  if (parseEnvOrigins(env).has(origin)) return true;
+
+  let originUrl;
+  try {
+    originUrl = new URL(origin);
+  } catch {
+    return false;
+  }
+  if (!["http:", "https:"].includes(originUrl.protocol)) return false;
+
+  const proxy = request.proxyContext;
+  if (proxy?.trustedProxy) {
+    // Same hostname with outer TLS termination (e.g. Cloudflare Flexible SSL / reverse proxy).
+    if (
+      originUrl.protocol === "https:" &&
+      originUrl.hostname.toLowerCase() === url.hostname.toLowerCase()
+    ) {
+      return true;
+    }
+    // Reverse proxy forwarded loopback Host (e.g. Nginx default Host: 127.0.0.1:8080)
+    // while the browser guarantees Fetch Metadata Sec-Fetch-Site: same-origin.
+    if (
+      proxy.loopbackHost &&
+      secFetchSite === "same-origin" &&
+      originUrl.protocol === "https:"
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /** @type {ExportedHandler<Env>} */
 export default {
   async fetch(request, env) {
@@ -50,13 +113,8 @@ export default {
       return env.ASSETS.fetch(request);
     }
     try {
-      const origin = request.headers.get("Origin");
-      const allowedOrigins = request.allowedOrigins;
-      const originOk =
-        !origin ||
-        origin === url.origin ||
-        (allowedOrigins instanceof Set && allowedOrigins.has(origin));
-      if (!originOk) throw new HttpError(403, "仅支持同源调用");
+      if (!isAllowedOrigin(request, url, env))
+        throw new HttpError(403, "仅支持同源调用");
       if (!["GET", "POST"].includes(request.method))
         throw new HttpError(405, "不支持此请求方法");
       const key = clientIp(request) ?? "local";

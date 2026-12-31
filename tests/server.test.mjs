@@ -292,6 +292,123 @@ test("HTTPS behind a proxy passes the same-origin check via forwarded proto or P
   assert.ok((await challenges.json()).some((item) => item.configured));
 });
 
+test("direct Cloudflare edge peer and local/private reverse proxies pass same-origin across all APIs while blocking cross-site attacks", async () => {
+  // 1. Direct Cloudflare edge peer (162.158.186.189) without explicit TRUSTED_PROXIES:
+  //    - honors CF-Connecting-IP for real visitor IP
+  //    - honors CF-Visitor/Host for same-origin POST/GET
+  //    - still rejects foreign Origin and Sec-Fetch-Site: cross-site
+  const cfDirect = await app();
+  const seen = [];
+  await withFetch(geoFetch(seen), async () => {
+    const me = await call(cfDirect.handle, "/api/me", {
+      peer: "162.158.186.189",
+      headers: {
+        Host: "ip.040130.xyz",
+        "CF-Connecting-IP": "64.81.38.83",
+        "CF-Visitor": '{"scheme":"https"}',
+      },
+    });
+    assert.equal(me.status, 200);
+    assert.equal((await me.json()).ip, "64.81.38.83");
+  });
+  assert.deepEqual(seen, ["64.81.38.83"]);
+
+  for (const path of ["/api/ip/batch", "/api/tools/tcping", "/api/tools/trace/start"]) {
+    const okPost = await call(cfDirect.handle, path, {
+      method: "POST",
+      peer: "162.158.186.189",
+      body: "{}",
+      headers: {
+        Host: "ip.040130.xyz",
+        Origin: "https://ip.040130.xyz",
+        "CF-Visitor": '{"scheme":"https"}',
+        "CF-Connecting-IP": "198.51.100.10",
+        "Content-Type": "application/json",
+      },
+    });
+    // Must pass origin check (400 validation error on empty JSON, NOT 403 same-origin)
+    assert.notEqual(okPost.status, 403, `${path} behind CF direct peer should not be 403`);
+  }
+
+  // Cross-site Origin behind CF direct peer is strictly rejected
+  const crossOrigin = await call(cfDirect.handle, "/api/ip/batch", {
+    method: "POST",
+    peer: "162.158.186.189",
+    body: "{}",
+    headers: {
+      Host: "ip.040130.xyz",
+      Origin: "https://evil.example",
+      "CF-Visitor": '{"scheme":"https"}',
+      "Content-Type": "application/json",
+    },
+  });
+  assert.equal(crossOrigin.status, 403);
+  assert.equal((await crossOrigin.json()).error, "仅支持同源调用");
+
+  // 2. Local/private Nginx proxy forwarding loopback Host (e.g. 127.0.0.1:8080) with stale PUBLIC_ORIGIN
+  const staleProxy = await app({
+    PUBLIC_ORIGIN: "https://old-domain.example",
+  });
+  const browserSameOrigin = await call(staleProxy.handle, "/api/v1/vynbox/health", {
+    method: "GET",
+    peer: "127.0.0.1",
+    headers: {
+      Host: "127.0.0.1:8080",
+      Origin: "https://ip.040130.xyz",
+      "Sec-Fetch-Site": "same-origin",
+    },
+  });
+  assert.equal(browserSameOrigin.status, 200);
+
+  // Private Docker/LAN reverse proxy forwarding real Host without X-Forwarded-Proto
+  const lanProxy = await app({ PUBLIC_ORIGIN: "https://old-domain.example" });
+  const lanSameHost = await call(lanProxy.handle, "/api/v1/vynbox/health", {
+    method: "GET",
+    peer: "172.18.0.2",
+    headers: {
+      Host: "ip.040130.xyz",
+      Origin: "https://ip.040130.xyz",
+    },
+  });
+  assert.equal(lanSameHost.status, 200);
+
+  // Browser Sec-Fetch-Site: cross-site is ALWAYS rejected even with matching Origin/Host
+  const fetchMetaAttack = await call(staleProxy.handle, "/api/v1/vynbox/health", {
+    method: "GET",
+    peer: "127.0.0.1",
+    headers: {
+      Host: "127.0.0.1:8080",
+      Origin: "https://ip.040130.xyz",
+      "Sec-Fetch-Site": "cross-site",
+    },
+  });
+  assert.equal(fetchMetaAttack.status, 403);
+  assert.equal((await fetchMetaAttack.json()).error, "仅支持同源调用");
+
+  // Non-browser forged foreign Origin without Sec-Fetch-Site on loopback Host is rejected
+  const nonBrowserAttack = await call(staleProxy.handle, "/api/v1/vynbox/health", {
+    method: "GET",
+    peer: "127.0.0.1",
+    headers: {
+      Host: "127.0.0.1:8080",
+      Origin: "https://attacker.example",
+    },
+  });
+  assert.equal(nonBrowserAttack.status, 403);
+
+  // Untrusted public peer spoofing Sec-Fetch-Site: same-origin + Host: 127.0.0.1:8080 is rejected
+  const publicSpoof = await call(staleProxy.handle, "/api/v1/vynbox/health", {
+    method: "GET",
+    peer: "203.0.114.9",
+    headers: {
+      Host: "127.0.0.1:8080",
+      Origin: "https://ip.040130.xyz",
+      "Sec-Fetch-Site": "same-origin",
+    },
+  });
+  assert.equal(publicSpoof.status, 403);
+});
+
 test("memory cache honours max-age, skips uncacheable responses and evicts oldest entries", async () => {
   let now = 0;
   const cache = memoryCache({ maxEntries: 2, now: () => now });

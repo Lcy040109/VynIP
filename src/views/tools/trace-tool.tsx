@@ -71,6 +71,7 @@ export default function TraceToolPage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ host: clean, protocol, location: location.trim() || undefined }),
+        timeoutMs: 25_000,
       });
       for (let i = 0; i < 12; i += 1) {
         await new Promise((r) => setTimeout(r, i === 0 ? 1500 : 2000));
@@ -97,6 +98,7 @@ export default function TraceToolPage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ host: clean, port: tcpPort, count: 4 }),
+        timeoutMs: 25_000,
       });
       setTcpData(res);
     } catch (err) {

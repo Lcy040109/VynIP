@@ -145,6 +145,31 @@ test("API method and origin checks", async () => {
     ).status,
     403,
   );
+  assert.equal(
+    (
+      await worker.fetch(
+        request("/api/v1/vynbox/health", {
+          headers: {
+            Origin: "https://tools.example.com",
+            "Sec-Fetch-Site": "cross-site",
+          },
+        }),
+        env,
+      )
+    ).status,
+    403,
+  );
+  assert.equal(
+    (
+      await worker.fetch(
+        request("/api/v1/vynbox/health", {
+          headers: { Origin: "https://custom.example.com" },
+        }),
+        { ...env, ALLOWED_ORIGINS: "https://custom.example.com" },
+      )
+    ).status,
+    200,
+  );
 });
 test("rate limiting runs before upstream work", async () => {
   const response = await worker.fetch(request("/api/me"), {

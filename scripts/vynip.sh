@@ -557,6 +557,23 @@ action_restart() {
   fi
 }
 
+ensure_proxy_env_defaults() {
+  if [[ ! -f "${ENV_FILE}" ]]; then
+    return 0
+  fi
+  if [[ -z "$(get_env_value "TRUSTED_PROXIES" "")" ]]; then
+    set_env_value "TRUSTED_PROXIES" "127.0.0.1,::1"
+    info "已自动补全反代信任配置：TRUSTED_PROXIES=127.0.0.1,::1"
+  fi
+  if [[ -z "$(get_env_value "TRUST_CF_CONNECTING_IP" "")" ]]; then
+    set_env_value "TRUST_CF_CONNECTING_IP" "auto"
+    info "已自动补全 Cloudflare 访客 IP 识别配置：TRUST_CF_CONNECTING_IP=auto"
+  fi
+  if [[ -z "$(get_env_value "PUBLIC_ORIGIN" "")" ]]; then
+    warn "当前 ${ENV_FILE} 未设置 PUBLIC_ORIGIN；如已绑定自定义域名，建议执行 'vynip' 菜单第 10 项配置网站域名。"
+  fi
+}
+
 action_status() {
   echo -e "${CYAN}================ VynIP 运行状态 ================${NC}"
   if [[ -f "${CURRENT_LINK}/.vynip-version" ]]; then
@@ -566,6 +583,7 @@ action_status() {
   fi
   echo "监听地址：$(get_env_value HOST 127.0.0.1):$(current_port)"
   echo "对外域名：$(get_env_value PUBLIC_ORIGIN 未配置)"
+  echo "可信反代：$(get_env_value TRUSTED_PROXIES 未配置)  (CF IP 模式: $(get_env_value TRUST_CF_CONNECTING_IP auto))"
   echo "配置文件：${ENV_FILE}"
   echo "------------------------------------------------"
   systemctl --no-pager status "${APP_NAME}" || true
@@ -588,6 +606,7 @@ action_update() {
   ensure_nodejs
   ensure_pnpm
   ensure_system_user
+  ensure_proxy_env_defaults
   info "正在更新 VynIP 至最新版本 (main)..."
   build_and_deploy_ref "main"
 }
@@ -598,6 +617,7 @@ action_switch_version() {
   ensure_nodejs
   ensure_pnpm
   ensure_system_user
+  ensure_proxy_env_defaults
 
   info "正在查询远程可用标签（最近 15 个版本）..."
   git ls-remote --tags --refs --sort=-v:refname "${REPO_URL}" | awk -F/ '{print "  - " $NF}' | head -n 15 || true

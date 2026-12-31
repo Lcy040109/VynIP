@@ -192,5 +192,6 @@ export const runBatchIpCheck = (ips: string[], signal?: AbortSignal) =>
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ips }),
       signal,
+      timeoutMs: 55_000,
     },
   );
