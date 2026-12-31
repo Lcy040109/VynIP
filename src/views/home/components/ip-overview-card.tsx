@@ -8,12 +8,15 @@ import { Card, CardContent } from "@/components/ui/card";
 import { t } from "@/i18n";
 import { companyTypeColors } from "@/lib/ip-badge-colors";
 import { ipScoreColor } from "@/lib/ip-score";
+import { tr } from "@/lib/tr";
 import type { Geo } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import type { lookupIp } from "@/views/ip/api";
+import { getIpCheckup } from "@/views/ip/checkup-api";
 import { PerfectScoreEffects } from "@/views/ip/perfect-score-effects";
-import type { UseQueryResult } from "@tanstack/react-query";
+import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { Crown } from "lucide-react";
+import { probeIpv6Status } from "../api";
 import { IpCardMap } from "./ip-card-map";
 import "../home.css";
 import { homePrimaryBlockClass, homePrimaryCardClass } from "../styles";
@@ -21,6 +24,7 @@ import { homePrimaryBlockClass, homePrimaryCardClass } from "../styles";
 export function IpOverviewCard({
   label,
   version,
+  probeScope,
   data,
   pending,
   geoQuery,
@@ -28,6 +32,7 @@ export function IpOverviewCard({
 }: {
   label: string;
   version: number;
+  probeScope?: "domestic" | "overseas";
   data?: Geo;
   pending: boolean;
   geoQuery?: UseQueryResult<Geo>;
@@ -44,12 +49,34 @@ export function IpOverviewCard({
       : classification?.isSuccess
         ? classification.data.geo
         : undefined;
-  const score = company?.trust_score;
-  const hasScore =
-    typeof score === "number" &&
-    Number.isFinite(score) &&
-    score >= 0 &&
-    score <= 100;
+
+  // Unified VynIP 2.0.1 checkup score (shared cache with IP detail page; never defaults to 100 on missing data).
+  const checkupQuery = useQuery({
+    queryKey: ["vynip-checkup", data?.ip ?? ""],
+    enabled: Boolean(data?.ip),
+    staleTime: 120_000,
+    retry: false,
+    queryFn: ({ signal }) => getIpCheckup(data!.ip, signal),
+  });
+
+  // Companion IPv6 probe for this egress scope (domestic / overseas).
+  const ipv6Query = useQuery({
+    queryKey: ["home-ipv6-status", probeScope ?? "none"],
+    enabled: Boolean(probeScope),
+    staleTime: 60_000,
+    retry: false,
+    queryFn: ({ signal }) => probeIpv6Status(probeScope!, signal),
+  });
+
+  const checkupScore = checkupQuery.data?.score;
+  const scorable = checkupScore ? checkupScore.scorable : null;
+  const score =
+    checkupScore && checkupScore.scorable && typeof checkupScore.purityScore === "number"
+      ? checkupScore.purityScore
+      : null;
+  const hasScore = score !== null;
+  const unscorable = scorable === false;
+
   const typeLabels = company
     ? [
         company.company_type
@@ -95,7 +122,11 @@ export function IpOverviewCard({
       ].filter((item) => item !== null)
     : [];
   const loading = pending || Boolean(data && geoQuery?.isPending);
-  const perfect = score === 100;
+  const perfect =
+    score === 100 && checkupScore?.status === "complete";
+
+  const v6 = ipv6Query.data;
+
   return (
     <Card
       className={cn(
@@ -134,7 +165,7 @@ export function IpOverviewCard({
         <div
           className={cn(
             "relative mb-1 flex items-center gap-3 max-md:gap-2",
-            hasScore && "pr-24 max-md:pr-20",
+            (hasScore || unscorable) && "pr-24 max-md:pr-20",
           )}
         >
           <div className="flex min-w-0 flex-1 items-center gap-2 text-[length:clamp(22px,2.5vw,28px)] leading-[1.25] font-[750] tracking-[-0.025em] wrap-anywhere max-md:text-[24px] [&>:first-child]:shrink-0">
@@ -175,6 +206,11 @@ export function IpOverviewCard({
               )}
               style={{ color: ipScoreColor(score) }}
               data-perfect-badge={perfect ? "" : undefined}
+              title={
+                checkupScore
+                  ? `${tr("完整度", "Completeness")} ${checkupScore.dataCompleteness}% (${checkupScore.validSourceCount}/${checkupScore.totalSourceCount})`
+                  : undefined
+              }
             >
               <span
                 data-perfect-label={perfect ? "" : undefined}
@@ -187,7 +223,9 @@ export function IpOverviewCard({
                 {perfect && <Crown size={13} aria-hidden="true" />}
                 {perfect
                   ? t("common.perfectReputation")
-                  : t("common.ipReputation")}
+                  : checkupScore?.status === "partial"
+                    ? tr("部分检测", "Partial")
+                    : t("common.ipReputation")}
               </span>
               <strong
                 className={cn(
@@ -201,11 +239,19 @@ export function IpOverviewCard({
               </strong>
             </div>
           )}
+          {unscorable && (
+            <div className="absolute top-1 right-0 flex shrink-0 flex-col items-end gap-0.5 px-2 text-right text-[11px] text-amber-600 dark:text-amber-400 max-md:px-1">
+              <span className="font-semibold">{tr("暂无法评分", "Unscorable")}</span>
+              <span className="text-[10px] text-muted-foreground">
+                {tr("数据不足", "Low data")}
+              </span>
+            </div>
+          )}
         </div>
         <div
           className={cn(
             "text-[13px] leading-[1.6] text-muted-foreground",
-            hasScore && "pr-24 max-md:pr-20",
+            (hasScore || unscorable) && "pr-24 max-md:pr-20",
           )}
         >
           {loading ? (
@@ -237,6 +283,67 @@ export function IpOverviewCard({
             </div>
           ) : null}
         </div>
+
+        {/* Compact IPv4 / IPv6 Dual-Stack Status integrated cleanly inside each egress card */}
+        {probeScope && (
+          <div className="relative z-20 mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-border/50 pt-2 text-[11px]">
+            <Badge
+              variant="secondary"
+              className="h-4 bg-emerald-500/10 px-1.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-400"
+            >
+              IPv4 {data ? tr("可用", "OK") : pending ? "…" : tr("不可用", "N/A")}
+            </Badge>
+            {ipv6Query.isPending ? (
+              <span className="text-muted-foreground">
+                IPv6 <Pending>{tr("检测中", "Probing")}</Pending>
+              </span>
+            ) : v6?.state === "available" ? (
+              <span className="inline-flex min-w-0 items-center gap-1">
+                <Badge
+                  variant="secondary"
+                  className="h-4 shrink-0 bg-emerald-500/10 px-1.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-400"
+                >
+                  IPv6 {tr("可用", "OK")}
+                </Badge>
+                <Link
+                  to={`/ip/${encodeURIComponent(v6.ip)}`}
+                  target="_blank"
+                  rel="noopener"
+                  className="max-w-[22ch] truncate font-mono text-primary hover:underline"
+                  title={v6.ip}
+                >
+                  <IpText ip={v6.ip} link={false} />
+                </Link>
+                <CopyButton value={v6.ip} className="size-4 shrink-0 text-muted-foreground" />
+              </span>
+            ) : v6?.state === "unavailable" ? (
+              <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+                <Badge variant="outline" className="h-4 px-1.5 text-[10px] font-normal">
+                  IPv6 {tr("不可用", "Unavailable")}
+                </Badge>
+                <Link
+                  to="/tools/suite"
+                  className="text-[10px] text-muted-foreground hover:text-primary hover:underline"
+                >
+                  {tr("双栈检测", "IPv6 Test")}
+                </Link>
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 text-amber-600 dark:text-amber-400">
+                <Badge variant="outline" className="h-4 border-amber-500/40 px-1.5 text-[10px] font-normal text-amber-600 dark:text-amber-400">
+                  IPv6 {tr("检测失败", "Check Failed")}
+                </Badge>
+                <button
+                  type="button"
+                  onClick={() => void ipv6Query.refetch()}
+                  className="text-[10px] text-primary hover:underline"
+                >
+                  {t("common.retry")}
+                </button>
+              </span>
+            )}
+          </div>
+        )}
       </CardContent>
     </Card>
   );

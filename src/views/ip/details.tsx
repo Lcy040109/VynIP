@@ -9,11 +9,14 @@ import { Button } from "@/components/ui/button";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { t } from "@/i18n";
 import { ipScoreColor } from "@/lib/ip-score";
+import { tr } from "@/lib/tr";
 import type { Geo } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { hideIpAtom } from "@/store/privacy";
+import { useQuery } from "@tanstack/react-query";
 import { useAtom } from "jotai";
 import { Crown, Eye, EyeOff, ShieldAlert } from "lucide-react";
+import { getIpCheckup } from "./checkup-api";
 import { IpCheckupPanel } from "./checkup-panel";
 import { IpFacts } from "./field-help";
 import { threatLabels, type IpbotLookup } from "./ipbot";
@@ -102,20 +105,28 @@ export function IpDetails({
     );
   const seen = (value?: number) =>
     value ? new Date(value * 1000).toLocaleDateString() : "—";
+  const checkupQuery = useQuery({
+    queryKey: ["vynip-checkup", d.ip],
+    enabled: Boolean(d.ip),
+    staleTime: 120_000,
+    retry: false,
+    queryFn: ({ signal }) => getIpCheckup(d.ip, signal),
+  });
+  const checkupScore = checkupQuery.data?.score;
   const score =
-    typeof d.trust_score === "number" &&
-    Number.isFinite(d.trust_score) &&
-    d.trust_score >= 0 &&
-    d.trust_score <= 100
-      ? d.trust_score
+    checkupScore
+      ? checkupScore.scorable && typeof checkupScore.purityScore === "number"
+        ? checkupScore.purityScore
+        : null
       : null;
+  const unscorable = checkupScore?.scorable === false;
   const rpki: Record<string, string> = {
     valid: t("ip.valid"),
     invalid: t("ip.invalid"),
     notfound: t("ip.noRoaPublished"),
     unknown: t("common.unknown"),
   };
-  const perfect = score === 100;
+  const perfect = score === 100 && checkupScore?.status === "complete";
   const riskNotice = profile.risk?.severity === "notice";
   return (
     <div className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)] gap-2.5 [&_[data-slot=card]]:min-w-0 [&_[data-slot=card]]:gap-1.5 [&_[data-slot=card]]:rounded-[14px] [&_[data-slot=card]]:border-0 [&_[data-slot=card]]:border-current [&_[data-slot=card]]:[box-shadow:none] [&_[data-slot=card]]:[--card-spacing:12px] max-md:[&_[data-slot=card]]:gap-1 max-md:[&_[data-slot=card]]:[--card-spacing:10px] [&_[data-slot=card-title]]:text-[14px] [&_[data-slot=card-title]]:font-semibold [&_[data-slot=card-title]]:text-foreground [&_:is([data-slot=table-row],[data-slot=table-header],[data-slot=table-cell])]:border-0 [&_:is([data-slot=table-row],[data-slot=table-header],[data-slot=table-cell])]:border-current">
@@ -188,10 +199,14 @@ export function IpDetails({
                   : undefined
               }
             >
-              {score === 100 && <Crown size={13} aria-hidden="true" />}
-              {score === 100
-                ? t("common.perfectReputation")
-                : t("common.ipReputation")}
+              {perfect && <Crown size={13} aria-hidden="true" />}
+              {unscorable
+                ? tr("暂无法评分", "Unscorable")
+                : perfect
+                  ? t("common.perfectReputation")
+                  : checkupScore?.status === "partial"
+                    ? tr("部分检测", "Partial")
+                    : t("common.ipReputation")}
             </span>
             <strong
               className={cn(

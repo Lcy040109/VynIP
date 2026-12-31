@@ -13,7 +13,6 @@ import { testConnectivity } from "@/views/link/api";
 import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { RotateCw } from "lucide-react";
 import { getGeo, getDomesticIp, getOverseasIp } from "./api";
-import { HomeDualStackPurity } from "./components/home-dualstack-purity";
 import { IpOverviewCard } from "./components/ip-overview-card";
 import { PagePortrait } from "./page-portrait";
 import { AiAccessSummary, PlatformSummary } from "./platform-summary";
@@ -38,6 +37,8 @@ export function HomePage() {
       predicate: (query: { queryKey: readonly unknown[] }) =>
         [
           "home-domestic-ip",
+          "home-ipv6-status",
+          "vynip-checkup",
           "browser-ip",
           "split",
           "geoip",
@@ -109,6 +110,9 @@ export function HomePage() {
         query,
         data: query.data,
         version: 4,
+        probeScope: (index === 0 ? "domestic" : "overseas") as
+          | "domestic"
+          | "overseas",
         label:
           index === 0
             ? t("home.ipv4DomesticProbe")
@@ -168,11 +172,12 @@ export function HomePage() {
         </div>
       </div>
       <div className={homeIpOverviewClass}>
-        {cards.map(({ query, data, version, label }) => (
+        {cards.map(({ query, data, version, probeScope, label }) => (
           <IpOverviewCard
             key={label}
             label={label}
             version={version}
+            probeScope={probeScope}
             data={data}
             pending={!data && query.isPending}
             geoQuery={data ? geoByIp.get(data.ip) : undefined}
@@ -180,7 +185,6 @@ export function HomePage() {
           />
         ))}
       </div>
-      <HomeDualStackPurity primaryIp={probes[1]?.data?.ip ?? probes[0]?.data?.ip} />
       <div className={homeNetworkOverviewClass}>
         <AiAccessSummary />
         <Card>

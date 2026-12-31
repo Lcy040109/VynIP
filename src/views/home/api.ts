@@ -187,6 +187,112 @@ const BROWSER_IP_ECHO = {
   ],
 } as const;
 
+export type Ipv6ProbeStatus =
+  | { state: "available"; ip: string; source: string }
+  | { state: "unavailable" }
+  | { state: "failed" };
+
+const DOMESTIC_IPV6_ENDPOINTS = [
+  { url: "https://6.ipw.cn", mode: "text", source: "ipw.cn" },
+  { url: "https://ipv6.ddnspod.com", mode: "text", source: "dnspod" },
+] as const;
+
+const OVERSEAS_IPV6_ENDPOINTS = [
+  { url: "https://api6.ipify.org?format=json", mode: "json", source: "ipify" },
+  { url: "https://api-ipv6.ip.sb/jsonip", mode: "json", source: "ip.sb" },
+  { url: "https://v6.ident.me/json", mode: "json", source: "ident.me" },
+] as const;
+
+/**
+ * Probes browser IPv6 egress for domestic or overseas routes, clearly
+ * distinguishing available IPv6, IPv6 unavailable (no v6 connectivity), and
+ * probe timeout/error failures.
+ */
+export async function probeIpv6Status(
+  scope: "domestic" | "overseas",
+  signal?: AbortSignal,
+): Promise<Ipv6ProbeStatus> {
+  const list =
+    scope === "domestic" ? DOMESTIC_IPV6_ENDPOINTS : OVERSEAS_IPV6_ENDPOINTS;
+
+  let networkErrors = 0;
+  let otherErrors = 0;
+
+  const checks = list.map(async (entry) => {
+    const scoped = signal
+      ? AbortSignal.any([signal, AbortSignal.timeout(3500)])
+      : AbortSignal.timeout(3500);
+    try {
+      const response = await fetch(entry.url, {
+        mode: "cors",
+        credentials: "omit",
+        cache: "no-store",
+        signal: scoped,
+      });
+      if (!response.ok) {
+        otherErrors += 1;
+        return null;
+      }
+      let raw: string | undefined;
+      if (entry.mode === "json") {
+        const body = (await response.json()) as { ip?: string; address?: string };
+        raw = body?.ip ?? body?.address;
+      } else {
+        raw = (await response.text()).trim();
+      }
+      const ip = normalizeIp(raw);
+      if (ip && ip.includes(":")) {
+        return { state: "available", ip, source: entry.source } as const;
+      }
+      otherErrors += 1;
+      return null;
+    } catch (err) {
+      if (signal?.aborted) throw err;
+      const name = err instanceof Error ? err.name : "";
+      if (name === "TimeoutError" || name === "AbortError") {
+        otherErrors += 1;
+      } else {
+        // TypeError on IPv6-only hostname when browser has IPv4 indicates no IPv6 connectivity.
+        networkErrors += 1;
+      }
+      return null;
+    }
+  });
+
+  const settled = await Promise.all(checks);
+  const found = settled.find((item) => item !== null);
+  if (found) return found;
+
+  // For overseas scope, double-check dual-stack ipbot echo: if it responds with
+  // IPv6 we return it; if it responds with IPv4, IPv6 is confirmed unavailable.
+  if (scope === "overseas") {
+    try {
+      const scoped = signal
+        ? AbortSignal.any([signal, AbortSignal.timeout(3000)])
+        : AbortSignal.timeout(3000);
+      const data = await request<{ ip?: string }>("https://api.ipbot.net/api/me", {
+        signal: scoped,
+        cache: "no-store",
+        credentials: "omit",
+      });
+      const ip = normalizeIp(data?.ip);
+      if (ip?.includes(":")) {
+        return { state: "available", ip, source: "ipbot" };
+      }
+      if (ip) {
+        return { state: "unavailable" };
+      }
+    } catch {
+      // Fall through to classification below
+    }
+  }
+
+  if (networkErrors > 0 && otherErrors === 0) {
+    return { state: "unavailable" };
+  }
+  return { state: "failed" };
+}
+
 export async function getBrowserIp(
   version: 4 | 6,
   signal?: AbortSignal,
