@@ -30,7 +30,8 @@ function settings(env, id) {
         );
   return { ...provider, sitekey, secret, hostnames: safeHosts };
 }
-export function challengeConfig(env, hostname) {
+export function challengeConfig(env, rawHostname) {
+  const hostname = String(rawHostname ?? "").trim().toLowerCase();
   return Object.keys(providers)
     .filter(
       (id) =>
@@ -39,9 +40,12 @@ export function challengeConfig(env, hostname) {
     )
     .map((id) => {
       const config = settings(env, id);
-      const configured = Boolean(
-        config.sitekey && config.secret && config.hostnames.includes(hostname),
-      );
+      const missingEnv = [];
+      if (!config.sitekey) missingEnv.push(`${config.prefix}_SITE_KEY`);
+      if (!config.secret) missingEnv.push(`${config.prefix}_SECRET`);
+      if (!config.hostnames.includes(hostname))
+        missingEnv.push(`${config.prefix}_HOSTNAMES`);
+      const configured = missingEnv.length === 0;
       return {
         id,
         name: config.name,
@@ -49,10 +53,11 @@ export function challengeConfig(env, hostname) {
         reason: configured
           ? undefined
           : !config.sitekey
-            ? "当前运行环境缺少站点 Key。"
+            ? `当前运行环境缺少站点 Key (${config.prefix}_SITE_KEY)。`
             : !config.secret
-              ? "当前运行环境缺少服务端 Secret。"
-              : "当前访问域名不在此环境的验证白名单中。",
+              ? `当前运行环境缺少服务端 Secret (${config.prefix}_SECRET)。`
+              : `当前访问域名 (${hostname}) 不在 ${config.prefix}_HOSTNAMES 验证白名单中。`,
+        ...(configured ? {} : { missingEnv }),
         sitekey: configured ? config.sitekey : undefined,
       };
     });
@@ -60,10 +65,11 @@ export function challengeConfig(env, hostname) {
 export async function verifyChallenge(
   body,
   env,
-  hostname,
+  rawHostname,
   action = "browser_check",
   remoteIp,
 ) {
+  const hostname = String(rawHostname ?? "").trim().toLowerCase();
   if (!body || typeof body.provider !== "string")
     throw new HttpError(400, "请选择验证服务");
   const config = settings(env, body.provider);

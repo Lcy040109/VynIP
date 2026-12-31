@@ -14,6 +14,7 @@ type ChallengeProvider = {
   name: string;
   configured: boolean;
   reason?: string;
+  missingEnv?: string[];
   sitekey?: string;
 };
 type TurnstileProvider = ChallengeProvider & { sitekey: string };
@@ -93,16 +94,23 @@ export async function getPingVerification(
   signal: AbortSignal,
 ): Promise<PingVerification> {
   signal.throwIfAborted();
-  const providers = (
-    await endpoint<ChallengeProvider[]>("/browser/challenges", { signal })
-  ).filter(
+  const allProviders = await endpoint<ChallengeProvider[]>("/browser/challenges", {
+    signal,
+  });
+  const providers = allProviders.filter(
     (provider): provider is TurnstileProvider =>
       provider.configured && !!provider.sitekey,
   );
   signal.throwIfAborted();
   const provider =
     providers.find((item) => item.id === "turnstile") ?? providers[0];
-  if (!provider) throw new Error(t("api.verificationServiceConfiguredSite"));
+  if (!provider) {
+    const primary = allProviders[0];
+    const detail = primary?.reason
+      ? `${t("api.verificationServiceConfiguredSite")}（${primary.reason}）`
+      : t("api.verificationServiceConfiguredSite");
+    throw new Error(detail);
+  }
   return new Promise<PingVerification>((resolve, reject) => {
     const mount = document.createElement("div");
     document.body.append(mount);

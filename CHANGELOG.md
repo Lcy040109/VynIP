@@ -2,6 +2,17 @@
 
 All notable changes to **VynIP** are documented in this file.
 
+## [2.0.1] - 2026-12-31
+
+### Fixed
+- **Homepage UI Cleanup**: Removed the duplicate VynIP 2.0 hero query banner so the homepage starts cleanly from the Network Overview and current IP cards while retaining the original top search bar and all tool shortcuts.
+- **Same-Origin Verification behind Reverse Proxies & Cloudflare**: Fixed `403 仅支持同源调用` on POST diagnostic APIs (`/api/tools/trace/start`, `/api/tools/tcping`, `/api/ip/batch`, `/api/ping/start`) behind Nginx / Cloudflare Flexible SSL / reverse proxies by honoring trusted `CF-Visitor`, multi-hop `X-Forwarded-Proto`, `X-Forwarded-Host`, and `ALLOWED_ORIGINS` without weakening cross-origin CSRF protection; updated Nginx templates in `scripts/vynip.sh` and `deploy/vps/nginx.conf.template`.
+- **Cloudflare Turnstile Setup & Diagnostics**: Added interactive Turnstile configuration (`sudo vynip turnstile` / Menu #12) and status indicator to `scripts/vynip.sh`, normalized case-insensitive hostname matching in `worker/challenges.js`, and surfaced exact missing env variable names (`TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET`, `TURNSTILE_HOSTNAMES`) in `/api/browser/challenges` and UI error notices.
+- **IP Purity Scoring & Attribute Accuracy**:
+  - Fixed `worker/sources/ip-intel.js` to read top-level `ipbot` profile fields (`company_type`, `asn_kind`, `network_type`, `registered_country_code`, `is_datacenter`, `is_residential_proxy`, `is_vpn`, `is_proxy`, `is_tor`, `is_abuser`) and ARIN RDAP vCard postal addresses for accurate Native/Broadcast, Single/Dual-ISP, and Usage Type classification.
+  - Replaced naive scoring with an 8-dimension verification matrix (`clean` / `risk` / `unavailable` / `timeout` / `insufficient`), exposing `validSourceCount`, `completionRate`, `dataCompleteness`, `confidence`, and `scorable` status (`complete` / `partial` / `unscorable`). Never awards 100/Grade A when key data is missing or unverified.
+  - Unified Batch IP check with `fullIpCheckup` so Homepage, IP Details, Batch Check, Exported Reports, and VynBox API produce 100% consistent results.
+
 ## [2.0.0] - 2026-12-31
 
 ### Added

@@ -23,7 +23,7 @@ const DNSBL_ZONES = [
 
 // Hosting / cloud / datacenter keywords used ONLY as transparent signal evidence.
 const HOSTING_PATTERN =
-  /\b(amazon|aws|google\s*cloud|microsoft|azure|digitalocean|linode|akamai|vultr|choopa|hetzner|ovh|oracle|alibaba|aliyun|tencent|cloudflare|fastly|leaseweb|quadranet|datacamp|m247|cogent|colo|hosting|cloud|server|vps|idc|datacenter|data\s*center|frantech|buyvm|racknerd|dmit|bandwagon|it7)\b/i;
+  /\b(amazon|aws|google\s*(cloud|llc)|microsoft|azure|digitalocean|linode|akamai|vultr|choopa|hetzner|ovh|oracle|alibaba|aliyun|tencent|cloudflare|fastly|leaseweb|quadranet|datacamp|m247|cogent|colo|hosting|cloud|server|vps|idc|datacenter|data\s*center|frantech|buyvm|racknerd|dmit|bandwagon|it7)\b/i;
 
 const MOBILE_PATTERN =
   /\b(mobile|cellular|wireless|lte|5g|t-mobile|verizon\s*wireless|vodafone|softbank\s*bb|docomo|kddi|china\s*mobile|cmcc)\b/i;
@@ -39,11 +39,53 @@ const RIR_BY_URL = [
   ["afrinic.net", "AFRINIC"],
 ];
 
+// Common RDAP vCard postal country names -> ISO 3166-1 alpha-2 codes (for ARIN blocks omitting top-level country).
+const COUNTRY_NAME_TO_CODE = {
+  "united states": "US",
+  "united states of america": "US",
+  usa: "US",
+  canada: "CA",
+  "united kingdom": "GB",
+  uk: "GB",
+  china: "CN",
+  "hong kong": "HK",
+  taiwan: "TW",
+  japan: "JP",
+  "south korea": "KR",
+  "korea, republic of": "KR",
+  singapore: "SG",
+  australia: "AU",
+  germany: "DE",
+  france: "FR",
+  netherlands: "NL",
+  ireland: "IE",
+  switzerland: "CH",
+  sweden: "SE",
+  norway: "NO",
+  finland: "FI",
+  italy: "IT",
+  spain: "ES",
+  poland: "PL",
+  brazil: "BR",
+  india: "IN",
+  russia: "RU",
+  "russian federation": "RU",
+  "new zealand": "NZ",
+  mexico: "MX",
+  malaysia: "MY",
+  thailand: "TH",
+  vietnam: "VN",
+  indonesia: "ID",
+  philippines: "PH",
+  "united arab emirates": "AE",
+};
+
 let torCache = { fetchedAt: 0, ips: null };
 
 /** Loads Tor Project official bulk exit list (cached 1h in memory, never sends user IP to Tor). */
 export async function checkTorExit(ip) {
-  if (isIP(ip) !== 4) return { available: true, isTor: false, note: "Tor bulk exit list covers IPv4" };
+  if (isIP(ip) !== 4)
+    return { available: true, isTor: false, note: "Tor bulk exit list covers IPv4" };
   const now = Date.now();
   if (!torCache.ips || now - torCache.fetchedAt > 3_600_000) {
     const res = await fetch("https://check.torproject.org/torbulkexitlist", {
@@ -228,7 +270,7 @@ async function fetchIpSb(ip) {
   };
 }
 
-function detectRir(rdapData) {
+function detectRir(rdapData, ipbotProfile) {
   const links = Array.isArray(rdapData?.links) ? rdapData.links : [];
   const urls = links.map((l) => String(l?.href ?? "")).join(" ");
   for (const [host, rir] of RIR_BY_URL) {
@@ -240,6 +282,7 @@ function detectRir(rdapData) {
   if (handle.includes("APNIC")) return "APNIC";
   if (handle.includes("LACNIC")) return "LACNIC";
   if (handle.includes("AFRINIC")) return "AFRINIC";
+  if (ipbotProfile?.asn_info?.registry) return String(ipbotProfile.asn_info.registry).toUpperCase();
   return undefined;
 }
 
@@ -251,6 +294,41 @@ function extractRdapOrg(rdapData) {
     if (typeof fn?.[3] === "string" && fn[3].trim()) return fn[3].trim();
   }
   return rdapData?.name || undefined;
+}
+
+function extractRdapCountry(rdapData, ipbotProfile) {
+  if (typeof rdapData?.country === "string" && /^[a-z]{2}$/i.test(rdapData.country.trim())) {
+    return { code: rdapData.country.trim().toUpperCase(), source: "RDAP" };
+  }
+  const entities = Array.isArray(rdapData?.entities) ? rdapData.entities : [];
+  for (const ent of entities) {
+    const vcard = Array.isArray(ent?.vcardArray?.[1]) ? ent.vcardArray[1] : [];
+    const adr = vcard.find((row) => Array.isArray(row) && row[0] === "adr");
+    if (!adr) continue;
+    const candidates = [];
+    if (typeof adr[1]?.label === "string") {
+      const lines = adr[1].label
+        .split(/\r?\n/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (lines.length) candidates.push(lines.at(-1));
+    }
+    if (Array.isArray(adr[3]) && typeof adr[3][6] === "string" && adr[3][6].trim()) {
+      candidates.push(adr[3][6].trim());
+    }
+    for (const raw of candidates) {
+      if (/^[a-z]{2}$/i.test(raw)) {
+        return { code: raw.toUpperCase(), source: "RDAP vCard" };
+      }
+      const mapped = COUNTRY_NAME_TO_CODE[raw.toLowerCase()];
+      if (mapped) return { code: mapped, source: "RDAP vCard" };
+    }
+  }
+  const regCode = ipbotProfile?.registered_country_code;
+  if (typeof regCode === "string" && /^[a-z]{2}$/i.test(regCode.trim())) {
+    return { code: regCode.trim().toUpperCase(), source: "RIR Registry" };
+  }
+  return { code: undefined, source: undefined };
 }
 
 function pickConsensus(values) {
@@ -267,8 +345,8 @@ function pickConsensus(values) {
 }
 
 /**
- * Computes transparent VynIP 2.0 IP purity & risk assessment using ONLY verified signals.
- * Never invents residential/native/dual-ISP attributes without concrete evidence.
+ * Computes transparent VynIP 2.0.1 IP purity & risk assessment using ONLY verified signals.
+ * Never invents residential/native/dual-ISP attributes or awards 100/Grade A when data is insufficient.
  */
 export function evaluateIpCheckup({
   ip,
@@ -278,6 +356,7 @@ export function evaluateIpCheckup({
   network,
   dnsbl,
   tor,
+  sourceSummary = [],
 }) {
   const countryConsensus = pickConsensus(geoSources.map((s) => s.countryCode));
   const cityConsensus = pickConsensus(geoSources.map((s) => s.city));
@@ -288,25 +367,29 @@ export function evaluateIpCheckup({
     (ipbotProfile?.asn ? String(ipbotProfile.asn) : undefined) ||
     geoSources.find((s) => s.asn)?.asn;
   const isp =
+    ipbotProfile?.isp ||
+    ipbotProfile?.company_name ||
     ipbotProfile?.company?.name ||
     geoSources.find((s) => s.isp)?.isp ||
     geoSources.find((s) => s.org)?.org;
   const org =
     ipbotProfile?.asOrganization ||
+    ipbotProfile?.company_name ||
     geoSources.find((s) => s.org)?.org ||
     extractRdapOrg(rdap?.data) ||
     isp;
 
-  const rdapCountry = rdap?.data?.country?.toUpperCase() || undefined;
-  const rir = detectRir(rdap?.data);
+  const rdapCountryInfo = extractRdapCountry(rdap?.data, ipbotProfile);
+  const rdapCountry = rdapCountryInfo.code;
+  const rir = detectRir(rdap?.data, ipbotProfile);
   const rdapOrg = extractRdapOrg(rdap?.data);
 
-  // 1. Native vs Broadcast IP analysis (only when RDAP registration country & GeoIP country exist)
+  // 1. Native vs Broadcast IP analysis
   let ipOrigin = {
     classification: "unknown",
     rdapCountry,
     geoCountry: countryConsensus.value,
-    basis: "缺少权威 RDAP 注册国家或地理定位数据，无法确认原生/广播属性",
+    basis: "缺少权威 RDAP/RIR 注册国家或地理定位数据，无法确认原生/广播属性",
   };
   if (rdapCountry && countryConsensus.value) {
     if (rdapCountry === countryConsensus.value) {
@@ -314,62 +397,80 @@ export function evaluateIpCheckup({
         classification: "native",
         rdapCountry,
         geoCountry: countryConsensus.value,
-        basis: `RDAP 注册国家 (${rdapCountry}) 与多源定位国家 (${countryConsensus.value}) 一致`,
+        basis: `${rdapCountryInfo.source} 注册国家 (${rdapCountry}) 与多源定位国家 (${countryConsensus.value}) 一致`,
       };
     } else {
       ipOrigin = {
         classification: "broadcast",
         rdapCountry,
         geoCountry: countryConsensus.value,
-        basis: `RDAP 注册国家 (${rdapCountry}) 与当前实际路由定位 (${countryConsensus.value}) 不一致，存在跨区广播特征`,
+        basis: `${rdapCountryInfo.source} 注册国家 (${rdapCountry}) 与当前实际定位 (${countryConsensus.value}) 不一致，存在跨区广播特征`,
       };
     }
   }
 
-  // 2. Network usage type (strictly evidence-based; never force unknown -> residential)
+  // 2. Network usage type (strictly evidence-based from verified ipbot_profile + ASN/RDAP metadata)
   const combinedText = [isp, org, rdapOrg, network?.ptr].filter(Boolean).join(" ");
-  const profileType = String(
-    ipbotProfile?.company?.type || ipbotProfile?.asn_info?.type || "",
+  const asnType = String(
+    ipbotProfile?.asn_kind || ipbotProfile?.asn_info?.type || "",
   ).toLowerCase();
-  const isTor = Boolean(tor?.isTor || ipbotProfile?.company?.is_tor);
+  const companyType = String(
+    ipbotProfile?.company_type || ipbotProfile?.company?.type || "",
+  ).toLowerCase();
+  const networkType = String(ipbotProfile?.network_type || "").toLowerCase();
+
+  const isTor = Boolean(tor?.isTor || ipbotProfile?.is_tor || ipbotProfile?.company?.is_tor);
+  const isVpn = Boolean(ipbotProfile?.is_vpn || ipbotProfile?.company?.is_vpn);
   const isProxy = Boolean(
-    ipbotProfile?.company?.is_proxy ||
-      geoSources.some((s) => s.isProxy === true),
+    ipbotProfile?.is_proxy ||
+      ipbotProfile?.is_residential_proxy ||
+      ipbotProfile?.company?.is_proxy,
   );
-  const isVpn = Boolean(ipbotProfile?.company?.is_vpn);
+  const isResidentialProxy = ipbotProfile?.is_residential_proxy === true;
+  const isDatacenter =
+    ipbotProfile?.is_datacenter === true ||
+    networkType === "datacenter" ||
+    ["hosting", "datacenter", "cdn"].includes(companyType) ||
+    ["hosting", "datacenter", "cdn"].includes(asnType);
+  const isMobile = ipbotProfile?.is_mobile === true || companyType === "mobile";
+  const isAbuser = Boolean(
+    ipbotProfile?.is_abuser ||
+      (Array.isArray(ipbotProfile?.abuse_hits) && ipbotProfile.abuse_hits.length > 0),
+  );
 
   let usageType = "unknown";
-  let usageBasis = "现有公开元数据不足以确认具体网络类型";
-  if (
-    profileType.includes("hosting") ||
-    profileType.includes("datacenter") ||
-    HOSTING_PATTERN.test(combinedText)
-  ) {
+  let usageBasis = "现有公开元数据不足以确认具体网络用途类型";
+  if (isResidentialProxy) {
+    usageType = "residential_proxy";
+    usageBasis = "风险情报检测到住宅代理出口特征 (is_residential_proxy)";
+  } else if (isDatacenter || HOSTING_PATTERN.test(combinedText)) {
     usageType = "hosting";
-    usageBasis = profileType.includes("hosting")
-      ? `IP 画像分类为 ${profileType}`
-      : `ASN / 组织名称 (${org || isp}) 匹配云厂商或数据中心特征`;
-  } else if (profileType.includes("mobile") || MOBILE_PATTERN.test(combinedText)) {
+    usageBasis = isDatacenter
+      ? `网络画像标注为机房/云/CDN 网络（company_type=${companyType || "-"}, network_type=${networkType || "-"}）`
+      : `ASN / 组织名称 (${org || isp}) 匹配云服务商或数据中心特征`;
+  } else if (isMobile || MOBILE_PATTERN.test(combinedText)) {
     usageType = "mobile";
     usageBasis = "运营商元数据匹配移动蜂窝网络特征";
-  } else if (profileType.includes("business") || profileType.includes("education")) {
-    usageType = "business";
-    usageBasis = `IP 画像分类为 ${profileType}`;
   } else if (
-    profileType === "isp" ||
-    profileType.includes("residential") ||
-    RESIDENTIAL_ISP_PATTERN.test(combinedText)
+    ["business", "education", "government", "enterprise"].includes(companyType) ||
+    ["business", "education", "government"].includes(asnType) ||
+    networkType === "business"
+  ) {
+    usageType = "business";
+    usageBasis = `网络画像标注为商业/机构网络（${companyType || asnType || networkType}）`;
+  } else if (
+    ipbotProfile?.isResidential === true ||
+    (companyType === "isp" && asnType === "isp" && ipbotProfile?.is_datacenter === false) ||
+    (RESIDENTIAL_ISP_PATTERN.test(combinedText) && ipbotProfile?.is_datacenter !== true)
   ) {
     usageType = "residential";
     usageBasis =
-      profileType === "isp" || profileType.includes("residential")
-        ? `IP 画像分类为运营商接入 (${profileType})`
-        : `组织名称 (${org || isp}) 匹配宽带运营商特征`;
+      ipbotProfile?.isResidential === true
+        ? "IP 风险画像确认为家庭宽带/住宅接入 (isResidential=true)"
+        : `ASN 与分配组织 (${org || isp}) 匹配宽带运营商且无数据中心标记`;
   }
 
-  // 3. Single-ISP vs Dual-ISP analysis (conservative & transparent)
-  const asnType = String(ipbotProfile?.asn_info?.type || "").toLowerCase();
-  const companyType = String(ipbotProfile?.company?.type || "").toLowerCase();
+  // 3. Single-ISP vs Dual-ISP analysis (conservative & evidence-backed)
   let ispAttribute = {
     classification: "unknown",
     asnType: asnType || undefined,
@@ -379,26 +480,33 @@ export function evaluateIpCheckup({
   if (asnType && companyType) {
     const asnIsIsp = asnType === "isp";
     const companyIsIsp = companyType === "isp";
-    if (asnIsIsp && companyIsIsp) {
+    if (asnIsIsp && companyIsIsp && !isDatacenter) {
       ispAttribute = {
         classification: "dual_isp",
         asnType,
         companyType,
-        basis: "ASN 类型与分配公司类型均为 ISP",
+        basis: "ASN 类型与分配组织类型均为 ISP 且非机房段",
+      };
+    } else if (asnIsIsp && companyIsIsp && isDatacenter) {
+      ispAttribute = {
+        classification: "single_isp",
+        asnType,
+        companyType,
+        basis: "ASN 与分配组织为 ISP，但该地址段存在机房/IDC 特征，降级为单 ISP 参考",
       };
     } else if (asnIsIsp || companyIsIsp) {
       ispAttribute = {
         classification: "single_isp",
         asnType,
         companyType,
-        basis: `ASN 类型 (${asnType}) 与公司类型 (${companyType}) 仅一侧为 ISP`,
+        basis: `ASN 类型 (${asnType}) 与组织类型 (${companyType}) 仅一侧为 ISP`,
       };
     } else {
       ispAttribute = {
         classification: "non_isp",
         asnType,
         companyType,
-        basis: `ASN 类型 (${asnType}) 与公司类型 (${companyType}) 均为非 ISP`,
+        basis: `ASN 类型 (${asnType}) 与组织类型 (${companyType}) 均为非 ISP`,
       };
     }
   } else if (usageType === "hosting") {
@@ -408,7 +516,135 @@ export function evaluateIpCheckup({
     };
   }
 
-  // 4. Independent VynIP 2.0 Purity & Risk Scoring (0–100, every factor documented)
+  // 4. Eight-dimension verification matrix (clearly distinguishes clean / risk / unavailable / timeout / insufficient)
+  const sourceById = Object.fromEntries(sourceSummary.map((s) => [s.id, s]));
+  const failStatusOf = (id) => {
+    const src = sourceById[id];
+    if (!src) return "unavailable";
+    if (src.ok) return "clean";
+    return /timeout|abort/i.test(String(src.error ?? "")) ? "timeout" : "unavailable";
+  };
+
+  const rpkiInvalid = network?.validations?.some((v) => v.status === "invalid");
+  const rpkiValid = network?.validations?.some((v) => v.status === "valid");
+
+  const checks = [
+    {
+      id: "geo_cross_check",
+      label: "多源地理核验",
+      status:
+        geoSources.length === 0
+          ? "unavailable"
+          : geoSources.length < 2
+            ? "insufficient"
+            : countryConsensus.agreement === "divergent"
+              ? "risk"
+              : "clean",
+      detail:
+        geoSources.length === 0
+          ? "无可用 GeoIP 数据源"
+          : `${geoSources.length} 个数据源${countryConsensus.agreement === "divergent" ? "存在国家分歧" : "结论一致"}`,
+    },
+    {
+      id: "rdap_origin",
+      label: "原生 / 广播 IP",
+      status:
+        ipOrigin.classification === "native"
+          ? "clean"
+          : ipOrigin.classification === "broadcast"
+            ? "risk"
+            : rdap
+              ? "insufficient"
+              : failStatusOf("rdap"),
+      detail: ipOrigin.basis,
+    },
+    {
+      id: "network_classification",
+      label: "网络用途类型",
+      status:
+        usageType === "unknown"
+          ? "insufficient"
+          : usageType === "hosting" || usageType === "residential_proxy"
+            ? "risk"
+            : "clean",
+      detail: usageBasis,
+    },
+    {
+      id: "isp_attribute",
+      label: "单 / 双 ISP 属性",
+      status:
+        ispAttribute.classification === "unknown"
+          ? "insufficient"
+          : ispAttribute.classification === "non_isp"
+            ? "risk"
+            : "clean",
+      detail: ispAttribute.basis,
+    },
+    {
+      id: "bgp_rpki",
+      label: "BGP / RPKI 路由",
+      status: !network
+        ? failStatusOf("ripestat")
+        : rpkiInvalid
+          ? "risk"
+          : rpkiValid
+            ? "clean"
+            : "insufficient",
+      detail: !network
+        ? "RIPEstat 路由数据暂不可用"
+        : rpkiInvalid
+          ? "RPKI 校验无效 (invalid)"
+          : rpkiValid
+            ? `前缀 ${network.prefix ?? "-"} RPKI 有效`
+            : "未发布 ROA 或未观察到路由",
+    },
+    {
+      id: "dnsbl",
+      label: "DNSBL 黑名单",
+      status: !dnsbl?.supported
+        ? "insufficient"
+        : dnsbl.checked === 0
+          ? failStatusOf("dnsbl")
+          : dnsbl.listedCount > 0
+            ? "risk"
+            : dnsbl.checked >= 3
+              ? "clean"
+              : "insufficient",
+      detail: !dnsbl?.supported
+        ? dnsbl?.note || "仅支持 IPv4 DNSBL 检测"
+        : `已核验 ${dnsbl.checked}/${dnsbl.results?.length ?? 0} 个列表，命中 ${dnsbl.listedCount} 个`,
+    },
+    {
+      id: "tor_exit",
+      label: "Tor 出口检测",
+      status: !tor?.available
+        ? failStatusOf("tor")
+        : tor.isTor
+          ? "risk"
+          : "clean",
+      detail: !tor?.available
+        ? "Tor 出口列表暂不可用"
+        : tor.isTor
+          ? "命中 Tor 官方出口列表"
+          : "未命中 Tor 出口列表",
+    },
+    {
+      id: "risk_profile",
+      label: "VPN / 代理 / 滥用画像",
+      status: !ipbotProfile
+        ? failStatusOf("ipbot_profile")
+        : isVpn || isProxy || isTor || isAbuser || Number(ipbotProfile?.risk?.score) >= 40
+          ? "risk"
+          : "clean",
+      detail: !ipbotProfile
+        ? "风险画像数据源暂不可用"
+        : isVpn || isProxy || isTor || isAbuser
+          ? "检测到 VPN/代理/滥用风险信号"
+          : `风险画像正常（外部风险分 ${ipbotProfile?.risk?.score ?? 0}）`,
+    },
+  ];
+
+  // 5. Transparent VynIP 2.0.1 Purity & Risk Scoring (NEVER awards false 100/A on missing data)
   const factors = [];
   let penalty = 0;
 
@@ -422,7 +658,16 @@ export function evaluateIpCheckup({
       source: tor?.isTor ? "Tor Project" : "ipbot",
     });
   }
-  if (isVpn || isProxy) {
+  if (isResidentialProxy) {
+    penalty += 30;
+    factors.push({
+      id: "residential_proxy",
+      label: "住宅代理出口",
+      impact: -30,
+      basis: "风险画像检测到住宅代理特征",
+      source: "ipbot",
+    });
+  } else if (isVpn || isProxy) {
     const pts = isVpn && isProxy ? 30 : 22;
     penalty += pts;
     factors.push({
@@ -430,17 +675,29 @@ export function evaluateIpCheckup({
       label: isVpn && isProxy ? "代理 / VPN 标记" : isVpn ? "VPN 标记" : "代理标记",
       impact: -pts,
       basis: "公开风险情报标记为代理或 VPN 出口",
-      source: ipbotProfile ? "ipbot" : "FreeIPAPI",
+      source: "ipbot",
     });
   }
   if (usageType === "hosting") {
     penalty += 15;
     factors.push({
       id: "datacenter",
-      label: "数据中心 / 云主机网络",
+      label: "数据中心 / 云主机 / CDN 网络",
       impact: -15,
       basis: usageBasis,
-      source: "ASN / RDAP",
+      source: isDatacenter ? "ipbot / ASN" : "ASN / RDAP",
+    });
+  }
+  if (isAbuser) {
+    const hitCount = Array.isArray(ipbotProfile?.abuse_hits) ? ipbotProfile.abuse_hits.length : 1;
+    const pts = Math.min(25, 10 + hitCount * 5);
+    penalty += pts;
+    factors.push({
+      id: "abuse_flag",
+      label: "存在历史滥用记录",
+      impact: -pts,
+      basis: `风险情报存在滥用标记（命中 ${hitCount} 项）`,
+      source: "ipbot",
     });
   }
   if (dnsbl?.listedCount > 0) {
@@ -457,7 +714,6 @@ export function evaluateIpCheckup({
       source: "Public DNSBL (DoH)",
     });
   }
-  const rpkiInvalid = network?.validations?.some((v) => v.status === "invalid");
   if (rpkiInvalid) {
     penalty += 10;
     factors.push({
@@ -489,38 +745,81 @@ export function evaluateIpCheckup({
     });
   }
   const upstreamRisk = Number(ipbotProfile?.risk?.score);
-  if (Number.isFinite(upstreamRisk) && upstreamRisk >= 40) {
-    const pts = Math.min(20, Math.round((upstreamRisk - 30) / 3));
+  if (Number.isFinite(upstreamRisk) && upstreamRisk >= 35) {
+    const pts = Math.min(20, Math.round((upstreamRisk - 25) / 3));
     penalty += pts;
     factors.push({
       id: "abuse_history",
       label: `外部风险分值偏高 (${upstreamRisk})`,
       impact: -pts,
-      basis: "第三方情报库存在历史滥用或风控记录",
+      basis: "第三方风险画像存在风控/滥用记录",
       source: "ipbot",
     });
   }
 
-  const riskScore = Math.max(0, Math.min(100, penalty));
-  const purityScore = 100 - riskScore;
-  const grade =
-    purityScore >= 90
-      ? "A"
-      : purityScore >= 75
-        ? "B"
-        : purityScore >= 55
-          ? "C"
-          : purityScore >= 35
-            ? "D"
-            : "F";
-  const riskLevel =
-    riskScore <= 15
-      ? "low"
-      : riskScore <= 40
+  const checkedDimensions = checks.filter(
+    (c) => c.status === "clean" || c.status === "risk",
+  ).length;
+  const totalDimensions = checks.length;
+  const dataCompleteness = Math.round((checkedDimensions / totalDimensions) * 100);
+
+  const totalSourceCount = sourceSummary.length || 8;
+  const validSourceCount = sourceSummary.length
+    ? sourceSummary.filter((s) => s.ok).length
+    : [
+        geoSources.length > 0,
+        Boolean(ipbotProfile),
+        Boolean(rdap),
+        Boolean(network),
+        Boolean(dnsbl?.checked > 0),
+        Boolean(tor?.available),
+      ].filter(Boolean).length;
+  const completionRate = Math.round((validSourceCount / Math.max(1, totalSourceCount)) * 100);
+
+  // Strict scorability threshold: require >= 50% dimension completeness AND >= 3 valid sources.
+  const scorable = dataCompleteness >= 50 && validSourceCount >= 3;
+  const status = !scorable
+    ? "unscorable"
+    : dataCompleteness >= 85
+      ? "complete"
+      : "partial";
+  const confidence = !scorable
+    ? "insufficient"
+    : dataCompleteness >= 85 && validSourceCount >= 6
+      ? "high"
+      : dataCompleteness >= 62
         ? "medium"
-        : riskScore <= 70
-          ? "high"
-          : "critical";
+        : "low";
+
+  let riskScore = null;
+  let purityScore = null;
+  let grade = null;
+  let riskLevel = "unknown";
+
+  if (scorable) {
+    riskScore = Math.max(0, Math.min(100, penalty));
+    purityScore = 100 - riskScore;
+    // Never award Grade A when key dimensions remain unverified (partial completeness < 75%).
+    const rawGrade =
+      purityScore >= 90
+        ? "A"
+        : purityScore >= 75
+          ? "B"
+          : purityScore >= 55
+            ? "C"
+            : purityScore >= 35
+              ? "D"
+              : "F";
+    grade = rawGrade === "A" && dataCompleteness < 75 ? "B" : rawGrade;
+    riskLevel =
+      riskScore <= 15
+        ? "low"
+        : riskScore <= 40
+          ? "medium"
+          : riskScore <= 70
+            ? "high"
+            : "critical";
+  }
 
   return {
     ip,
@@ -543,8 +842,8 @@ export function evaluateIpCheckup({
       rir,
       rdapOrg,
       rdapHandle: rdap?.data?.handle,
-      cidr: network?.prefix,
-      ptr: network?.ptr,
+      cidr: network?.prefix || ipbotProfile?.cidr,
+      ptr: network?.ptr || ipbotProfile?.rdns || undefined,
       rpki: network?.validations ?? [],
       topology: network?.topology,
     },
@@ -557,17 +856,32 @@ export function evaluateIpCheckup({
         isTor,
         isVpn,
         isProxy,
+        isResidentialProxy,
         isHosting: usageType === "hosting",
+        isAbuser,
       },
     },
     dnsbl,
+    checks,
     score: {
-      methodologyVersion: "vynip-2.0",
+      methodologyVersion: "vynip-2.0.1",
+      scorable,
+      status,
+      confidence,
+      validSourceCount,
+      totalSourceCount,
+      completionRate,
+      checkedDimensions,
+      totalDimensions,
+      dataCompleteness,
       purityScore,
       riskScore,
       grade,
       riskLevel,
       factors,
+      unscorableReason: scorable
+        ? undefined
+        : "有效数据源或关键检测维度不足（< 50%），为避免误导暂不给出综合评分",
     },
   };
 }
@@ -622,26 +936,31 @@ export async function fullIpCheckup(rawInput, env) {
     throw new HttpError(502, "所有上游 IP 数据源均暂不可用，请稍后重试");
   }
 
+  const sourceSummary = settled.map((s) => ({
+    id: s.id,
+    label: s.label,
+    ok: s.ok,
+    latencyMs: s.latencyMs,
+    ...(s.error ? { error: s.error } : {}),
+  }));
+
   const report = evaluateIpCheckup({
     ip,
     geoSources,
     ipbotProfile: byId.ipbot_profile?.ok ? byId.ipbot_profile.data : null,
     rdap: byId.rdap?.ok ? byId.rdap.data : null,
     network: byId.ripestat?.ok ? byId.ripestat.data : null,
-    dnsbl: byId.dnsbl?.ok ? byId.dnsbl.data : { supported: false, checked: 0, listedCount: 0, results: [] },
+    dnsbl: byId.dnsbl?.ok
+      ? byId.dnsbl.data
+      : { supported: false, checked: 0, listedCount: 0, results: [] },
     tor: byId.tor?.ok ? byId.tor.data : null,
+    sourceSummary,
   });
 
   return {
     ...report,
     ...(resolved ? { resolved } : {}),
-    sources: settled.map((s) => ({
-      id: s.id,
-      label: s.label,
-      ok: s.ok,
-      latencyMs: s.latencyMs,
-      ...(s.error ? { error: s.error } : {}),
-    })),
+    sources: sourceSummary,
     checkedAt: new Date().toISOString(),
   };
 }
@@ -672,8 +991,8 @@ export async function resilientGeoIp(rawIp, env) {
   }
 }
 
-/** Batch IP health check (max 20 IPs, bounded concurrency). */
-export async function batchIpCheck(rawList, _env) {
+/** Batch IP health check (max 20 IPs, using the exact same fullIpCheckup scoring logic for 100% consistency). */
+export async function batchIpCheck(rawList, env) {
   if (!Array.isArray(rawList) || rawList.length === 0)
     throw new HttpError(400, "请提供至少一个 IP 地址");
   if (rawList.length > 20)
@@ -688,30 +1007,10 @@ export async function batchIpCheck(rawList, _env) {
       const idx = cursor++;
       const raw = uniqueIps[idx];
       try {
-        const ip = publicIp(raw);
-        const [who, rdap, net, dnsbl, tor] = await Promise.allSettled([
-          fetchIpWhois(ip),
-          directLookupRegistration(ip),
-          directIpNetwork(ip),
-          checkDnsbl(ip),
-          checkTorExit(ip),
-        ]);
-        const geoSources = who.status === "fulfilled" ? [who.value] : [];
-        const evaluated = evaluateIpCheckup({
-          ip,
-          geoSources,
-          ipbotProfile: null,
-          rdap: rdap.status === "fulfilled" ? rdap.value : null,
-          network: net.status === "fulfilled" ? net.value : null,
-          dnsbl:
-            dnsbl.status === "fulfilled"
-              ? dnsbl.value
-              : { supported: false, checked: 0, listedCount: 0, results: [] },
-          tor: tor.status === "fulfilled" ? tor.value : null,
-        });
+        const evaluated = await fullIpCheckup(publicIp(raw), env);
         results[idx] = {
           ok: true,
-          ip,
+          ip: evaluated.ip,
           country: evaluated.location.country,
           countryCode: evaluated.location.countryCode,
           city: evaluated.location.city,
@@ -719,8 +1018,13 @@ export async function batchIpCheck(rawList, _env) {
           isp: evaluated.network.isp || evaluated.network.org,
           cidr: evaluated.network.cidr,
           origin: evaluated.attributes.origin.classification,
+          ispAttribute: evaluated.attributes.ispAttribute.classification,
           usageType: evaluated.attributes.usageType,
           dnsblListed: evaluated.dnsbl.listedCount,
+          scorable: evaluated.score.scorable,
+          scoreStatus: evaluated.score.status,
+          confidence: evaluated.score.confidence,
+          dataCompleteness: evaluated.score.dataCompleteness,
           purityScore: evaluated.score.purityScore,
           riskScore: evaluated.score.riskScore,
           grade: evaluated.score.grade,

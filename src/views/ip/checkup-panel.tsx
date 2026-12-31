@@ -9,7 +9,9 @@ import { hideIpAtom } from "@/store/privacy";
 import { useQuery } from "@tanstack/react-query";
 import { useAtomValue } from "jotai";
 import {
+  AlertCircle,
   CheckCircle2,
+  Clock,
   Download,
   FileText,
   Layers,
@@ -19,7 +21,11 @@ import {
   XCircle,
 } from "lucide-react";
 import { toast } from "sonner";
-import { getIpCheckup, type IpCheckupReport } from "./checkup-api";
+import {
+  getIpCheckup,
+  type CheckDimension,
+  type IpCheckupReport,
+} from "./checkup-api";
 
 function originLabel(c: IpCheckupReport["attributes"]["origin"]["classification"]) {
   if (c === "native") return tr("原生 IP", "Native IP");
@@ -37,6 +43,7 @@ function ispAttrLabel(c: IpCheckupReport["attributes"]["ispAttribute"]["classifi
 function usageLabel(u: IpCheckupReport["attributes"]["usageType"]) {
   const map: Record<string, string> = {
     residential: tr("家庭宽带 / 运营商", "Residential / ISP"),
+    residential_proxy: tr("住宅代理", "Residential Proxy"),
     business: tr("商业 / 机构网络", "Business / Org"),
     hosting: tr("数据中心 / 云主机", "Datacenter / Hosting"),
     mobile: tr("移动蜂窝网络", "Mobile Carrier"),
@@ -45,19 +52,76 @@ function usageLabel(u: IpCheckupReport["attributes"]["usageType"]) {
   return map[u] ?? u;
 }
 
+function scoreStatusLabel(s: IpCheckupReport["score"]["status"]) {
+  if (s === "complete") return tr("完整检测", "Complete");
+  if (s === "partial") return tr("部分检测完成", "Partial Check");
+  return tr("暂无法评分", "Unscorable");
+}
+
+function confidenceLabel(c: IpCheckupReport["score"]["confidence"]) {
+  if (c === "high") return tr("高", "High");
+  if (c === "medium") return tr("中", "Medium");
+  if (c === "low") return tr("低", "Low");
+  return tr("不足", "Insufficient");
+}
+
+function checkStatusBadge(status: CheckDimension["status"]) {
+  switch (status) {
+    case "clean":
+      return (
+        <span className="inline-flex shrink-0 items-center gap-0.5 text-emerald-600 dark:text-emerald-400">
+          <CheckCircle2 className="size-3.5" />
+          {tr("未发现风险", "Clean")}
+        </span>
+      );
+    case "risk":
+      return (
+        <span className="inline-flex shrink-0 items-center gap-0.5 font-semibold text-amber-600 dark:text-amber-400">
+          <AlertCircle className="size-3.5" />
+          {tr("发现风险/特征", "Risk Signal")}
+        </span>
+      );
+    case "timeout":
+      return (
+        <span className="inline-flex shrink-0 items-center gap-0.5 text-muted-foreground">
+          <Clock className="size-3.5" />
+          {tr("检测超时", "Timeout")}
+        </span>
+      );
+    case "unavailable":
+      return (
+        <span className="inline-flex shrink-0 items-center gap-0.5 text-muted-foreground">
+          <XCircle className="size-3.5" />
+          {tr("数据源不可用", "Unavailable")}
+        </span>
+      );
+    default:
+      return (
+        <span className="shrink-0 text-muted-foreground">
+          {tr("数据不足/无法确认", "Insufficient")}
+        </span>
+      );
+  }
+}
+
 function riskColor(level: IpCheckupReport["score"]["riskLevel"]) {
   if (level === "low") return "text-emerald-600 dark:text-emerald-400";
   if (level === "medium") return "text-amber-600 dark:text-amber-400";
+  if (level === "unknown") return "text-muted-foreground";
   return "text-rose-600 dark:text-rose-400";
 }
 
 function buildMarkdownReport(report: IpCheckupReport, hidden: boolean): string {
   const ipLabel = hidden ? maskIp(report.ip) : report.ip;
+  const scoreSummary = report.score.scorable
+    ? `${report.score.purityScore}/100 (Grade ${report.score.grade}, Risk ${report.score.riskScore}%, ${scoreStatusLabel(report.score.status)})`
+    : `${scoreStatusLabel(report.score.status)} — ${report.score.unscorableReason ?? ""}`;
   const lines = [
     `# VynIP 2.0 IP Checkup Report — ${ipLabel}`,
     "",
     `- **Checked At**: ${report.checkedAt}`,
-    `- **VynIP Purity Score**: ${report.score.purityScore}/100 (Grade ${report.score.grade}, Risk ${report.score.riskScore}/100)`,
+    `- **VynIP Purity Score**: ${scoreSummary}`,
+    `- **Sources / Completeness / Confidence**: ${report.score.validSourceCount}/${report.score.totalSourceCount} sources (${report.score.completionRate}%), ${report.score.checkedDimensions}/${report.score.totalDimensions} checks (${report.score.dataCompleteness}%), Confidence: ${confidenceLabel(report.score.confidence)}`,
     `- **Location**: ${[report.location.country, report.location.region, report.location.city].filter(Boolean).join(" / ") || "Unknown"} (${report.location.agreement})`,
     `- **ASN / ISP / Org**: AS${report.network.asn ?? "-"} / ${report.network.isp ?? "-"} / ${report.network.org ?? "-"}`,
     `- **RIR / CIDR / PTR**: ${report.network.rir ?? "-"} / ${report.network.cidr ?? "-"} / ${report.network.ptr ?? "-"}`,
@@ -71,7 +135,7 @@ function buildMarkdownReport(report: IpCheckupReport, hidden: boolean): string {
       ? report.score.factors.map(
           (f) => `- **${f.label}** (${f.impact}): ${f.basis} [${f.source}]`,
         )
-      : ["- No negative risk factors detected across queried public sources."]),
+      : ["- No negative risk factors detected across verified sources."]),
   ];
   return lines.join("\n");
 }
@@ -160,18 +224,34 @@ export function IpCheckupPanel({ ip }: { ip: string }) {
       >
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/60 pb-3">
           <div className="flex flex-wrap items-center gap-4">
-            <div className="flex items-baseline gap-1.5">
-              <span className={`text-3xl font-bold tabular-nums ${riskColor(r.score.riskLevel)}`}>
-                {r.score.purityScore}
+            {r.score.scorable && r.score.purityScore !== null ? (
+              <div className="flex items-baseline gap-1.5">
+                <span className={`text-3xl font-bold tabular-nums ${riskColor(r.score.riskLevel)}`}>
+                  {r.score.purityScore}
+                </span>
+                <span className="text-xs text-muted-foreground">/ 100</span>
+              </div>
+            ) : (
+              <span className="text-lg font-semibold text-amber-600 dark:text-amber-400">
+                {tr("暂无法评分", "Unscorable")}
               </span>
-              <span className="text-xs text-muted-foreground">/ 100</span>
-            </div>
+            )}
             <div className="flex flex-wrap items-center gap-1.5">
-              <Badge variant="secondary" className="font-semibold">
-                {tr("等级", "Grade")} {r.score.grade}
+              <Badge variant={r.score.status === "complete" ? "default" : "secondary"}>
+                {scoreStatusLabel(r.score.status)}
               </Badge>
+              {r.score.scorable && r.score.grade && (
+                <Badge variant="secondary" className="font-semibold">
+                  {tr("等级", "Grade")} {r.score.grade}
+                </Badge>
+              )}
+              {r.score.scorable && r.score.riskScore !== null && (
+                <Badge variant="outline">
+                  {tr("风险", "Risk")} {r.score.riskScore}%
+                </Badge>
+              )}
               <Badge variant="outline">
-                {tr("风险分", "Risk")} {r.score.riskScore}%
+                {tr("置信度", "Confidence")}: {confidenceLabel(r.score.confidence)}
               </Badge>
               <Badge variant="outline">
                 {originLabel(r.attributes.origin.classification)}
@@ -204,6 +284,33 @@ export function IpCheckupPanel({ ip }: { ip: string }) {
               </Link>
             </Button>
           </div>
+        </div>
+
+        {/* Data completeness & confidence metadata strip */}
+        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted/40 px-3 py-1.5 text-[11px] text-muted-foreground">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span>
+              {tr("有效数据源", "Valid Sources")}:{" "}
+              <strong className="text-foreground">
+                {r.score.validSourceCount}/{r.score.totalSourceCount}
+              </strong>{" "}
+              ({r.score.completionRate}%)
+            </span>
+            <span>
+              {tr("维度完整度", "Data Completeness")}:{" "}
+              <strong className="text-foreground">
+                {r.score.checkedDimensions}/{r.score.totalDimensions}
+              </strong>{" "}
+              ({r.score.dataCompleteness}%)
+            </span>
+            <span>
+              {tr("评分置信度", "Confidence")}:{" "}
+              <strong className="text-foreground">{confidenceLabel(r.score.confidence)}</strong>
+            </span>
+          </div>
+          <span className="tabular-nums">
+            {tr("更新时间", "Updated")}: {new Date(r.checkedAt).toLocaleString()}
+          </span>
         </div>
 
         {/* Structured attribute cards */}
@@ -254,27 +361,55 @@ export function IpCheckupPanel({ ip }: { ip: string }) {
           </div>
         </div>
 
+        {/* 8-dimension verification matrix */}
+        {Array.isArray(r.checks) && r.checks.length > 0 && (
+          <div className="mt-3 grid gap-1.5 sm:grid-cols-2 lg:grid-cols-4">
+            {r.checks.map((item) => (
+              <div
+                key={item.id}
+                className="flex flex-col justify-between gap-1 rounded-lg border border-border/50 bg-background/60 px-2.5 py-2 text-[11px]"
+                title={item.detail}
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <span className="font-medium text-foreground">{item.label}</span>
+                  {checkStatusBadge(item.status)}
+                </div>
+                <span className="truncate text-muted-foreground">{item.detail}</span>
+              </div>
+            ))}
+          </div>
+        )}
+
         {/* Transparent scoring breakdown */}
         <div className="mt-3 rounded-lg border border-border/60 p-3">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold">
             <span className="flex items-center gap-1.5">
-              {r.score.factors.length === 0 ? (
+              {r.score.scorable && r.score.factors.length === 0 ? (
                 <ShieldCheck className="size-4 text-emerald-500" />
               ) : (
                 <ShieldAlert className="size-4 text-amber-500" />
               )}
-              {tr("VynIP 2.0 公开评分依据（基准 100 分，按可核验证据扣分）", "VynIP 2.0 Transparent Score Factors (Base 100)")}
+              {tr("评分计算依据（仅基于已核验证据，缺失项不视为正常）", "Transparent Score Factors (Verified Evidence Only)")}
             </span>
             <span className="font-normal text-muted-foreground">
               {r.score.methodologyVersion}
             </span>
           </div>
-          {r.score.factors.length === 0 ? (
+          {!r.score.scorable ? (
+            <p className="mt-1.5 text-xs text-amber-600 dark:text-amber-400">
+              {r.score.unscorableReason}
+            </p>
+          ) : r.score.factors.length === 0 ? (
             <p className="mt-1.5 text-xs text-muted-foreground">
-              {tr(
-                "当前公开数据源中未观测到 Tor、VPN/代理、数据中心、DNSBL 命中或 RPKI 无效等扣分项。",
-                "No Tor, VPN/proxy, datacenter, DNSBL listing, or RPKI invalid signals were observed.",
-              )}
+              {r.score.status === "partial"
+                ? tr(
+                    "已核验维度中未发现风险扣分项，但部分维度数据不足或暂不可用，结果仅供参考。",
+                    "No risk factors found in verified dimensions, though some checks were partial or unavailable.",
+                  )
+                : tr(
+                    "所有已核验公开数据源中均未观测到 Tor、VPN/代理、数据中心、DNSBL 命中或 RPKI 无效等扣分项。",
+                    "No Tor, VPN/proxy, datacenter, DNSBL listing, or RPKI invalid signals were observed across verified sources.",
+                  )}
             </p>
           ) : (
             <div className="mt-2 grid gap-1.5">

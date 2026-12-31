@@ -23,6 +23,13 @@ export interface ScoreFactor {
   source: string;
 }
 
+export interface CheckDimension {
+  id: string;
+  label: string;
+  status: "clean" | "risk" | "unavailable" | "timeout" | "insufficient";
+  detail: string;
+}
+
 export interface DnsblEntry {
   id: string;
   name: string;
@@ -77,13 +84,21 @@ export interface IpCheckupReport {
       companyType?: string;
       basis: string;
     };
-    usageType: "residential" | "business" | "hosting" | "mobile" | "unknown";
+    usageType:
+      | "residential"
+      | "residential_proxy"
+      | "business"
+      | "hosting"
+      | "mobile"
+      | "unknown";
     usageBasis: string;
     flags: {
       isTor: boolean;
       isVpn: boolean;
       isProxy: boolean;
+      isResidentialProxy?: boolean;
       isHosting: boolean;
+      isAbuser?: boolean;
     };
   };
   dnsbl: {
@@ -93,13 +108,24 @@ export interface IpCheckupReport {
     results: DnsblEntry[];
     note?: string;
   };
+  checks: CheckDimension[];
   score: {
     methodologyVersion: string;
-    purityScore: number;
-    riskScore: number;
-    grade: "A" | "B" | "C" | "D" | "F";
-    riskLevel: "low" | "medium" | "high" | "critical";
+    scorable: boolean;
+    status: "complete" | "partial" | "unscorable";
+    confidence: "high" | "medium" | "low" | "insufficient";
+    validSourceCount: number;
+    totalSourceCount: number;
+    completionRate: number;
+    checkedDimensions: number;
+    totalDimensions: number;
+    dataCompleteness: number;
+    purityScore: number | null;
+    riskScore: number | null;
+    grade: "A" | "B" | "C" | "D" | "F" | null;
+    riskLevel: "low" | "medium" | "high" | "critical" | "unknown";
     factors: ScoreFactor[];
+    unscorableReason?: string;
   };
   sources: {
     id: string;
@@ -129,11 +155,16 @@ export interface BatchIpResultItem {
   isp?: string;
   cidr?: string;
   origin?: string;
+  ispAttribute?: string;
   usageType?: string;
   dnsblListed?: number;
-  purityScore?: number;
-  riskScore?: number;
-  grade?: string;
+  scorable?: boolean;
+  scoreStatus?: "complete" | "partial" | "unscorable";
+  confidence?: "high" | "medium" | "low" | "insufficient";
+  dataCompleteness?: number;
+  purityScore?: number | null;
+  riskScore?: number | null;
+  grade?: string | null;
   error?: string;
 }
 

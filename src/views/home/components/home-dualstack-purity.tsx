@@ -88,7 +88,7 @@ export function HomeDualStackPurity({ primaryIp }: { primaryIp?: string }) {
         <CardHeader>
           <div className="flex items-center justify-between gap-2">
             <CardTitle className="flex items-center gap-1.5 text-sm">
-              {report && report.score.riskScore > 40 ? (
+              {report && (!report.score.scorable || (report.score.riskScore ?? 0) > 40) ? (
                 <ShieldAlert className="size-4 text-amber-500" />
               ) : (
                 <ShieldCheck className="size-4 text-primary" />
@@ -113,34 +113,64 @@ export function HomeDualStackPurity({ primaryIp }: { primaryIp?: string }) {
               <Pending>{tr("正在聚合多源纯净度、RDAP 与 6 源 DNSBL…", "Evaluating multi-source purity, RDAP & 6x DNSBL…")}</Pending>
             </div>
           ) : report ? (
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-baseline gap-1.5">
-                <span className="text-2xl font-bold tabular-nums text-primary">
-                  {report.score.purityScore}
-                </span>
-                <span className="text-muted-foreground">
-                  / 100 · {tr("等级", "Grade")} {report.score.grade}
-                </span>
+            <div className="flex flex-col gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                {report.score.scorable && report.score.purityScore !== null ? (
+                  <div className="flex items-baseline gap-1.5">
+                    <span className="text-2xl font-bold tabular-nums text-primary">
+                      {report.score.purityScore}
+                    </span>
+                    <span className="text-muted-foreground">
+                      / 100 · {tr("等级", "Grade")} {report.score.grade}
+                    </span>
+                  </div>
+                ) : (
+                  <span className="text-sm font-semibold text-amber-600 dark:text-amber-400">
+                    {tr("暂无法评分（数据不足）", "Unscorable (Insufficient Data)")}
+                  </span>
+                )}
+                <div className="flex flex-wrap gap-1.5">
+                  {report.score.scorable && report.score.riskScore !== null && (
+                    <Badge variant="outline">
+                      {tr("风险", "Risk")} {report.score.riskScore}%
+                    </Badge>
+                  )}
+                  <Badge variant="secondary">
+                    {report.attributes.origin.classification === "native"
+                      ? tr("原生 IP", "Native")
+                      : report.attributes.origin.classification === "broadcast"
+                        ? tr("广播 IP", "Broadcast")
+                        : tr("归属待确认", "Origin N/A")}
+                  </Badge>
+                  <Badge variant="outline">
+                    DNSBL {report.dnsbl.listedCount}/{report.dnsbl.checked}
+                  </Badge>
+                </div>
               </div>
-              <div className="flex flex-wrap gap-1.5">
-                <Badge variant="outline">
-                  {tr("风险", "Risk")} {report.score.riskScore}%
-                </Badge>
-                <Badge variant="secondary">
-                  {report.attributes.origin.classification === "native"
-                    ? tr("原生 IP", "Native")
-                    : report.attributes.origin.classification === "broadcast"
-                      ? tr("广播 IP", "Broadcast")
-                      : tr("属性待核验", "Unverified")}
-                </Badge>
-                <Badge variant="outline">
-                  DNSBL {report.dnsbl.listedCount}/{report.dnsbl.checked}
-                </Badge>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                <span>
+                  {report.score.status === "complete"
+                    ? tr("完整检测", "Complete")
+                    : report.score.status === "partial"
+                      ? tr("部分检测完成", "Partial")
+                      : tr("数据不足", "Insufficient")}
+                  {" · "}
+                  {tr("完整度", "Completeness")} {report.score.dataCompleteness}% ({report.score.validSourceCount}/{report.score.totalSourceCount})
+                </span>
+                <span>
+                  {report.attributes.ispAttribute.classification === "dual_isp"
+                    ? tr("双 ISP", "Dual ISP")
+                    : report.attributes.ispAttribute.classification === "single_isp"
+                      ? tr("单 ISP", "Single ISP")
+                      : report.attributes.ispAttribute.classification === "non_isp"
+                        ? tr("非 ISP", "Non-ISP")
+                        : tr("ISP 待确认", "ISP N/A")}
+                </span>
               </div>
             </div>
           ) : (
             <div className="py-2 text-muted-foreground">
-              {tr("暂未获取多源体检数据，可点击上方输入框手动查询任意 IP。", "Enter an IP above for a full checkup.")}
+              {tr("暂未获取多源体检数据，可在顶部搜索栏查询任意 IP。", "Use the top search bar to inspect any IP.")}
             </div>
           )}
         </CardContent>

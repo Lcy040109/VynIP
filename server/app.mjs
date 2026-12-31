@@ -168,6 +168,51 @@ function staticAssets(root) {
  * Build the standalone request handler. It receives transport facts from the
  * Node adapter and returns a Web Response, so it can be tested without ports.
  */
+export function allowedOriginList(value = "") {
+  const list = new Set();
+  for (const part of value.split(",")) {
+    const cleaned = part.trim();
+    if (!cleaned) continue;
+    list.add(publicOrigin(cleaned));
+  }
+  return list;
+}
+
+function forwardedProto(headers) {
+  const cfVisitor = headers.get("CF-Visitor");
+  if (cfVisitor) {
+    try {
+      const parsed = JSON.parse(cfVisitor);
+      if (String(parsed?.scheme ?? "").toLowerCase() === "https") return "https";
+    } catch {
+      // Ignore malformed CF-Visitor
+    }
+  }
+  const xfp = headers.get("X-Forwarded-Proto");
+  if (xfp) {
+    const values = xfp
+      .split(",")
+      .map((part) => part.trim().toLowerCase())
+      .filter(Boolean);
+    if (values.includes("https")) return "https";
+  }
+  const fwd = headers.get("Forwarded");
+  if (fwd && /\bproto=https\b/i.test(fwd)) return "https";
+  return "http";
+}
+
+function safeOriginFromHost(protocol, rawHost) {
+  const host = String(rawHost ?? "")
+    .split(",")[0]
+    ?.trim();
+  if (!host || /[\s/@\\]/.test(host)) return undefined;
+  try {
+    return new URL(`${protocol}://${host}`).origin;
+  } catch {
+    return undefined;
+  }
+}
+
 export async function createApp({
   assets,
   config = process.env,
@@ -176,6 +221,7 @@ export async function createApp({
   const root = resolve(assets);
   const proxies = trustedProxyList(config.TRUSTED_PROXIES);
   const origin = publicOrigin(config.PUBLIC_ORIGIN);
+  const extraOrigins = allowedOriginList(config.ALLOWED_ORIGINS);
   const cfMode = (config.TRUST_CF_CONNECTING_IP ?? "auto").trim().toLowerCase();
   const trustCfAlways = cfMode === "true";
   const trustCfAuto = cfMode !== "never";
@@ -234,14 +280,50 @@ export async function createApp({
       }
     }
     if (!target?.startsWith("/")) throw new URIError("Invalid request target");
-    const protocol =
-      trusted &&
-      headers.get("X-Forwarded-Proto")?.split(",").at(-1)?.trim() === "https"
-        ? "https"
-        : "http";
-    const base =
-      origin ??
-      new URL(`${protocol}://${headers.get("Host") ?? "localhost"}`).origin;
+    const protocol = trusted ? forwardedProto(headers) : "http";
+    const effectiveHost =
+      (trusted ? headers.get("X-Forwarded-Host") : null) ||
+      headers.get("Host") ||
+      "localhost";
+    const derivedOrigin =
+      safeOriginFromHost(protocol, effectiveHost) ?? "http://localhost";
+    const base = origin ?? derivedOrigin;
+    const allowedOrigins = new Set([base, ...extraOrigins]);
+    if (trusted) {
+      allowedOrigins.add(derivedOrigin);
+      // Support Cloudflare Flexible SSL / reverse proxies that terminate TLS
+      // on the exact same non-loopback hostname before forwarding HTTP locally.
+      const httpsSameHost = safeOriginFromHost("https", effectiveHost);
+      if (httpsSameHost) {
+        try {
+          const parsedHttps = new URL(httpsSameHost);
+          if (
+            parsedHttps.hostname &&
+            !["localhost", "127.0.0.1", "[::1]"].includes(parsedHttps.hostname) &&
+            !parsedHttps.port
+          ) {
+            allowedOrigins.add(httpsSameHost);
+          }
+        } catch {
+          // Ignore invalid URL
+        }
+      }
+      // Also allow exact-hostname HTTPS upgrade when PUBLIC_ORIGIN has the
+      // same hostname with stale http:// scheme behind a trusted proxy.
+      if (origin && origin.startsWith("http://")) {
+        try {
+          const parsedPub = new URL(origin);
+          if (parsedPub.hostname && !["localhost", "127.0.0.1", "[::1]"].includes(parsedPub.hostname)) {
+            const hostOnly = new URL(derivedOrigin).hostname;
+            if (hostOnly === parsedPub.hostname) {
+              allowedOrigins.add(`https://${parsedPub.hostname}`);
+            }
+          }
+        } catch {
+          // Ignore invalid URL
+        }
+      }
+    }
     const request = new Request(`${base}${target}`, {
       method,
       headers,
@@ -251,6 +333,7 @@ export async function createApp({
     });
     request.clientIp = clientIp;
     request.clientIpSource = source;
+    request.allowedOrigins = allowedOrigins;
     const response =
       new URL(request.url).pathname === "/healthz"
         ? new Response("ok\n", { headers: { "Cache-Control": "no-store" } })

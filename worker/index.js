@@ -51,8 +51,12 @@ export default {
     }
     try {
       const origin = request.headers.get("Origin");
-      if (origin && origin !== url.origin)
-        throw new HttpError(403, "仅支持同源调用");
+      const allowedOrigins = request.allowedOrigins;
+      const originOk =
+        !origin ||
+        origin === url.origin ||
+        (allowedOrigins instanceof Set && allowedOrigins.has(origin));
+      if (!originOk) throw new HttpError(403, "仅支持同源调用");
       if (!["GET", "POST"].includes(request.method))
         throw new HttpError(405, "不支持此请求方法");
       const key = clientIp(request) ?? "local";

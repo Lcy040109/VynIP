@@ -252,6 +252,35 @@ test("HTTPS behind a proxy passes the same-origin check via forwarded proto or P
     await error(await post(fixed.handle, { Origin: "https://evil.example" })),
     "仅支持同源调用",
   );
+  // Trusted proxy with Cloudflare Flexible SSL (CF-Visitor / stale http PUBLIC_ORIGIN / X-Forwarded-Host)
+  // passes same-origin for the exact domain while still rejecting foreign origins.
+  const flex = await app({
+    TRUSTED_PROXIES: "127.0.0.1",
+    PUBLIC_ORIGIN: "http://ip.example.com",
+  });
+  assert.equal(
+    await error(
+      await post(
+        flex.handle,
+        {
+          "CF-Visitor": '{"scheme":"https"}',
+          "X-Forwarded-Proto": "https, http",
+        },
+        "127.0.0.1",
+      ),
+    ),
+    "验证凭证无效，请重新验证",
+  );
+  assert.equal(
+    await error(
+      await post(
+        flex.handle,
+        { Origin: "https://attacker.example", "CF-Visitor": '{"scheme":"https"}' },
+        "127.0.0.1",
+      ),
+    ),
+    "仅支持同源调用",
+  );
   // Challenge hostnames follow the public origin, not the Host header.
   const configured = await app({
     ...pingVerificationEnv,

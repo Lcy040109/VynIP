@@ -421,14 +421,20 @@ server {
     }
 
     location / {
+        set \$vynip_proto \$scheme;
+        if (\$http_x_forwarded_proto != "") {
+            set \$vynip_proto \$http_x_forwarded_proto;
+        }
         proxy_pass http://127.0.0.1:${port};
         proxy_http_version 1.1;
         proxy_set_header Connection "";
         proxy_set_header Host \$http_host;
+        proxy_set_header X-Forwarded-Host \$http_host;
         proxy_set_header X-Real-IP \$remote_addr;
         proxy_set_header X-Forwarded-For \$remote_addr;
-        proxy_set_header X-Forwarded-Proto \$scheme;
+        proxy_set_header X-Forwarded-Proto \$vynip_proto;
         proxy_set_header CF-Connecting-IP \$http_cf_connecting_ip;
+        proxy_set_header CF-Visitor \$http_cf_visitor;
         proxy_read_timeout 60s;
         proxy_send_timeout 60s;
         proxy_connect_timeout 10s;
@@ -728,6 +734,61 @@ action_restore() {
   success "已从 ${chosen} 恢复配置并重载服务。"
 }
 
+action_configure_turnstile() {
+  info "配置 Cloudflare Turnstile 验证密钥（用于启用首页全球延迟与全球 Ping 防滥用验证）"
+  echo "  请在 Cloudflare Dashboard -> Turnstile 中创建站点并复制 Site Key 与 Secret Key。"
+  echo ""
+  local cur_domain cur_hosts site_key secret_key hostnames ni_site ni_secret ni_hosts
+  cur_domain="$(current_domain)"
+  cur_hosts="$(get_env_value "TURNSTILE_HOSTNAMES" "${cur_domain:-${DEFAULT_DOMAIN}}")"
+
+  read -r -p "请输入 TURNSTILE_SITE_KEY (留空取消): " site_key
+  if [[ -z "${site_key}" ]]; then
+    info "已取消配置。"
+    return 0
+  fi
+  read -r -s -p "请输入 TURNSTILE_SECRET (输入时不回显): " secret_key
+  echo ""
+  if [[ -z "${secret_key}" ]]; then
+    error "TURNSTILE_SECRET 不能为空。"
+    return 1
+  fi
+  read -r -p "请输入允许域名白名单 TURNSTILE_HOSTNAMES [默认 ${cur_hosts}]: " hostnames
+  hostnames="${hostnames:-${cur_hosts}}"
+
+  set_env_value "TURNSTILE_SITE_KEY" "${site_key}"
+  set_env_value "TURNSTILE_SECRET" "${secret_key}"
+  set_env_value "TURNSTILE_HOSTNAMES" "${hostnames}"
+
+  read -r -p "是否同时配置无感验证组件 (Non-interactive)？[y/N]: " enable_ni
+  if [[ "${enable_ni,,}" == "y" ]]; then
+    read -r -p "请输入 TURNSTILE_NONINTERACTIVE_SITE_KEY: " ni_site
+    read -r -s -p "请输入 TURNSTILE_NONINTERACTIVE_SECRET: " ni_secret
+    echo ""
+    read -r -p "请输入 TURNSTILE_NONINTERACTIVE_HOSTNAMES [默认 ${hostnames}]: " ni_hosts
+    ni_hosts="${ni_hosts:-${hostnames}}"
+    if [[ -n "${ni_site}" && -n "${ni_secret}" ]]; then
+      set_env_value "TURNSTILE_NONINTERACTIVE_SITE_KEY" "${ni_site}"
+      set_env_value "TURNSTILE_NONINTERACTIVE_SECRET" "${ni_secret}"
+      set_env_value "TURNSTILE_NONINTERACTIVE_HOSTNAMES" "${ni_hosts}"
+    fi
+  fi
+
+  if systemctl is-active --quiet "${APP_NAME}" 2>/dev/null; then
+    systemctl restart "${APP_NAME}"
+    local port
+    port="$(current_port)"
+    if health_check "${port}" 10; then
+      success "Turnstile 验证密钥已保存并重启生效（白名单域名：${hostnames}）。"
+    else
+      error "服务重启异常，请执行 journalctl -u ${APP_NAME} -n 50 排查。"
+      return 1
+    fi
+  else
+    success "Turnstile 验证密钥已写入 ${ENV_FILE}。"
+  fi
+}
+
 action_uninstall() {
   warn "即将卸载 VynIP（仅删除 VynIP 自身服务、程序与 vynip.conf，绝不影响其他站点和服务）。"
   read -r -p "确认彻底卸载 VynIP？请输入 YES 继续: " confirm
@@ -771,12 +832,19 @@ show_menu() {
   port_text="$(current_port)"
   dom_text="$(current_domain)"
 
+  local turnstile_text
+  if [[ -n "$(get_env_value "TURNSTILE_SITE_KEY" "")" && -n "$(get_env_value "TURNSTILE_SECRET" "")" ]]; then
+    turnstile_text="${GREEN}已配置${NC}"
+  else
+    turnstile_text="${YELLOW}未配置${NC}"
+  fi
+
   echo -e "${CYAN}======================================================${NC}"
   echo -e "${BOLD}  VynIP VPS 原生管理脚本${NC}  (${REPO_SLUG})"
   echo -e "${CYAN}======================================================${NC}"
   echo -e "  服务状态：${status_text}    监听端口：${port_text}"
   echo -e "  当前版本：${ver_text}"
-  echo -e "  绑定域名：${dom_text:-未配置}"
+  echo -e "  绑定域名：${dom_text:-未配置}    Turnstile：${turnstile_text}"
   echo -e "${CYAN}------------------------------------------------------${NC}"
   echo "   1. 安装 VynIP"
   echo "   2. 启动服务"
@@ -789,17 +857,18 @@ show_menu() {
   echo "   9. 修改运行端口"
   echo "  10. 配置网站域名"
   echo "  11. 配置 HTTPS 证书"
-  echo "  12. 备份配置"
-  echo "  13. 恢复配置"
-  echo "  14. 卸载 VynIP"
-  echo "  15. 退出管理脚本"
+  echo "  12. 配置 Turnstile 人机验证"
+  echo "  13. 备份配置"
+  echo "  14. 恢复配置"
+  echo "  15. 卸载 VynIP"
+  echo "  16. 退出管理脚本"
   echo -e "${CYAN}======================================================${NC}"
 }
 
 interactive_loop() {
   while true; do
     show_menu
-    read -r -p "请选择操作 [1-15]: " choice
+    read -r -p "请选择操作 [1-16]: " choice
     echo ""
     case "${choice}" in
       1)  action_install || true ;;
@@ -813,11 +882,12 @@ interactive_loop() {
       9)  action_change_port || true ;;
       10) action_configure_domain || true ;;
       11) action_configure_https || true ;;
-      12) action_backup || true ;;
-      13) action_restore || true ;;
-      14) action_uninstall || true ;;
-      15) info "已退出 VynIP 管理脚本。"; exit 0 ;;
-      *)  warn "无效选项，请输入 1 到 15 之间的数字。" ;;
+      12) action_configure_turnstile || true ;;
+      13) action_backup || true ;;
+      14) action_restore || true ;;
+      15) action_uninstall || true ;;
+      16) info "已退出 VynIP 管理脚本。"; exit 0 ;;
+      *)  warn "无效选项，请输入 1 到 16 之间的数字。" ;;
     esac
     echo ""
     read -r -p "按回车键返回主菜单..." _
@@ -837,9 +907,10 @@ main() {
     status)    action_status ;;
     logs)      action_logs ;;
     update)    action_update ;;
+    turnstile) action_configure_turnstile ;;
     uninstall) action_uninstall ;;
     *)
-      echo "用法: $0 [install|start|stop|restart|status|logs|update|uninstall]"
+      echo "用法: $0 [install|start|stop|restart|status|logs|update|turnstile|uninstall]"
       exit 1
       ;;
   esac
