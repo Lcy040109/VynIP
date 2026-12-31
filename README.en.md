@@ -14,7 +14,7 @@
   <img src="https://img.shields.io/badge/Cloudflare-Workers%20%2F%20Pages-F38020?style=flat-square&logo=cloudflareworkers&logoColor=white" alt="Cloudflare Workers" />
 </p>
 
-[中文](README.md) · **English** · [Website](https://ip.040130.xyz/) · [Deployment Guide](docs/deploy.en.md) · [Changelog](CHANGELOG.md)
+[中文](README.md) · **English** · [Website](https://ip.040130.xyz/) · [Deployment Guide](docs/deploy.en.md) · [VynBox API](docs/vynbox-api.md) · [Changelog](CHANGELOG.md) · [Third-Party Notices](THIRD_PARTY_NOTICES.md)
 
 </div>
 
@@ -33,14 +33,15 @@
   </tr>
 </table>
 
-## Features
+## VynIP 2.0 Features
 
-- **Current IP & Overview**: Domestic / overseas IPv4 & IPv6 exit detection, geolocation, ISP, ASN, IP classification & reputation score, interactive map, and one-click IP privacy masking.
-- **IP Deep Lookup**: Geolocation across multiple datasets, ASN & BGP routing topology, risk profile, and RDAP registration records.
-- **Security & Leak Detection**: DNS leak test, WebRTC leak test, browser fingerprint inspection, environment consistency, and automation checks.
-- **Network Unlock & Routing**: Reachability, latency, and routed egress inspection for AI platforms (ChatGPT, Claude, etc.), streaming services, and regional sites.
-- **Network Diagnostics**: Cloudflare edge download/upload speed test & loaded latency, Global Ping, WHOIS / RDAP lookup, and official service status aggregation.
-- **Cross-Device & i18n**: Responsive layout for desktop, tablet, and mobile; Chinese & English UI; light/dark theme; native browser WebMCP support.
+- **IP & Domain Deep Checkup**: Public IPv4/IPv6 & domain resolution lookup, multi-source GeoIP cross-verification, RDAP Native vs Broadcast IP analysis, Single/Dual-ISP classification, usage type, RIR/CIDR/BGP/RPKI/PTR, 6-source DNSBL, Tor exit check, transparent **VynIP 2.0 Purity & Risk Score (0–100)** with itemized factors, Batch IP check (up to 20 IPs), and privacy-safe Markdown/JSON report export.
+- **Split-Exit & Dual-Stack Egress**: Domestic/overseas IPv4 & IPv6 exit probes, multi-site split-routing egress table, and real-time latency checks.
+- **14-Platform AI Diagnostics Center**: Covers ChatGPT, Codex, Claude, Claude Code, Gemini, Antigravity, Grok, Perplexity, Cursor, GitHub Copilot, DeepSeek, Kimi, Qwen, and WorkBuddy—clearly separating network reachability, official service status, official region policy, and account eligibility.
+- **Browser Fingerprint & Privacy Portrait**: Local Canvas, WebGL, AudioContext, Font & FingerprintJS analysis (zero long-term storage), high-entropy Client Hints (`Accept-CH`), JA3/JA4 TLS, DNS/WebRTC/IPv6 EUI-64 leak detection, and browser-vs-IP contradiction checks.
+- **Streaming & Network Diagnostic Suite**: Streaming reachability (Netflix, Disney+, YouTube, TikTok, Spotify, Prime Video, Max, Twitch), Cloudflare/CDN edge radar, IPv6 dual-stack test, DoH DNS query & resolver speed benchmark, Global Ping, Global MTR Traceroute, TCPing, ASN Lookup, WHOIS/RDAP, Speedtest, and 44 official service statuses.
+- **Resilient Multi-Source Backend & VynBox API**: Parallel multi-source queries with automatic failover, source health monitoring (`/api/health/sources`), and standardized **[VynBox Integration API](docs/vynbox-api.md)** (`/api/v1/vynbox/*`).
+- **Ad-Free & Responsive**: Clean blue-cyan VynIP design across desktop, tablet, and mobile; Chinese & English i18n; light/dark/system themes; native WebMCP support.
 
 > Diagnostic results rely on real network probes and third-party public services and are provided for reference only. No mock or fabricated data is used.
 

@@ -36,6 +36,7 @@ import {
   hasResultValue,
 } from "./result-format";
 import { TlsFingerprint } from "./tls-fingerprint";
+import { WhoAreYouPanel } from "./who-are-you-panel";
 import { withDetectionAnimation } from "./with-feedback";
 
 const checkStatusLabels: Record<Check["status"], string> = {
@@ -357,11 +358,15 @@ export default function BrowserPage({ page }: { page: string }) {
           />
         </ToolCard>
       ) : page === "fingerprint" ? (
-        <FingerprintPanel />
+        <>
+          <FingerprintPanel />
+          <WhoAreYouPanel />
+        </>
       ) : page === "privacy" ? (
         <Privacy />
       ) : (
         <div className="flex flex-col gap-3">
+          <WhoAreYouPanel />
           <Checks page="consistency" />
           <DeepPanel />
           <Checks page="automation" />

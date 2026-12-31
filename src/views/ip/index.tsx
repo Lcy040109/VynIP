@@ -1,28 +1,45 @@
 import { useLayoutEffect, useRef, useState, useId } from "react";
-import { useLocation, useNavigate, useParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { LookupForm } from "@/components/lookup-form";
 import { IpText, ErrorNotice, Pending } from "@/components/toolkit";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useLookupHistory } from "@/hooks/use-lookup-history";
 import { t } from "@/i18n";
+import { isValidIp } from "@/lib/ip-address";
+import { tr } from "@/lib/tr";
+import { getOverseasIp, getDomesticIp } from "@/views/home/api";
 import { useQuery } from "@tanstack/react-query";
 import { gsap } from "gsap";
-import { Search, X } from "lucide-react";
+import { Crosshair, Layers, Search, X } from "lucide-react";
+import { toast } from "sonner";
 import { lookupIpWithFallback } from "./api";
+import { resolveDomain } from "./checkup-api";
 import { IpDetails } from "./details";
 import type { IpbotLookup } from "./ipbot";
 import { dossierTopClass } from "./styles";
 
 export default function IpPage() {
-  const { ip = "" } = useParams();
+  const { ip: rawParam = "" } = useParams();
   const location = useLocation();
   const navigate = useNavigate();
+  const isDomainParam = Boolean(rawParam && !isValidIp(rawParam));
+
+  const domainQuery = useQuery({
+    queryKey: ["vynip-domain-resolve", rawParam],
+    enabled: isDomainParam,
+    staleTime: 120_000,
+    retry: false,
+    queryFn: ({ signal }) => resolveDomain(rawParam, signal),
+  });
+
+  const ip = isDomainParam ? (domainQuery.data?.primary ?? "") : rawParam;
   const history = useLookupHistory<IpbotLookup>("ip-tools:ipbot-history:v1");
   const cached = history.find(ip);
   const query = useQuery({
     queryKey: ["lookup-ip-profile", ip],
-    enabled: !!ip,
+    enabled: Boolean(ip),
     initialData: cached?.data,
     initialDataUpdatedAt: cached?.savedAt,
     staleTime: 300_000,
@@ -34,6 +51,31 @@ export default function IpPage() {
       return result;
     },
   });
+  const [detectingSelf, setDetectingSelf] = useState(false);
+  const detectMyIp = async () => {
+    setDetectingSelf(true);
+    try {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 8000);
+      try {
+        const res =
+          (await getOverseasIp(controller.signal).catch(() => null)) ??
+          (await getDomesticIp(controller.signal).catch(() => null));
+        if (res?.ip) {
+          navigate({
+            pathname: `/ip/${encodeURIComponent(res.ip)}`,
+            search: location.search,
+          });
+        } else {
+          toast.error(tr("未能探测到本机公网 IP", "Could not detect your public IP"));
+        }
+      } finally {
+        clearTimeout(timeout);
+      }
+    } finally {
+      setDetectingSelf(false);
+    }
+  };
   const [searchOpen, setSearchOpen] = useState(true);
   const searchPanel = useRef<HTMLDivElement>(null);
   const searchButton = useRef<HTMLButtonElement>(null);
@@ -91,17 +133,25 @@ export default function IpPage() {
       <div className="pt-2">
         <LookupForm
           grouped
-          value={ip}
-          placeholder={t("ip.enterAnIpv4OrIpv6Address")}
-          busy={query.isFetching}
-          onSubmit={(value) =>
-            value === ip
-              ? void query.refetch()
-              : navigate({
-                  pathname: `/ip/${encodeURIComponent(value)}`,
-                  search: location.search,
-                })
-          }
+          value={rawParam}
+          placeholder={tr(
+            "输入 IPv4、IPv6 地址或域名（例如 1.1.1.1 / github.com）",
+            "Enter an IPv4, IPv6 address, or domain (e.g. 1.1.1.1 / github.com)",
+          )}
+          busy={query.isFetching || domainQuery.isFetching}
+          onSubmit={(value) => {
+            const clean = value.trim().replace(/^https?:\/\//i, "").split("/")[0];
+            if (!clean) return;
+            if (clean === rawParam) {
+              if (isDomainParam) void domainQuery.refetch();
+              void query.refetch();
+            } else {
+              navigate({
+                pathname: `/ip/${encodeURIComponent(clean)}`,
+                search: location.search,
+              });
+            }
+          }}
         />
       </div>
     </div>
@@ -143,7 +193,30 @@ export default function IpPage() {
   return (
     <div className="max-md:min-w-0 max-md:max-w-full [&_[data-slot=input-group]]:![border:0] [&_[data-slot=input-group]]:!bg-muted [&_[data-slot=input-group]]:![box-shadow:none]">
       <h1 className="sr-only">{t("common.ipLookup")}</h1>
-      <ErrorNotice error={query.error} />
+      <ErrorNotice error={domainQuery.error ?? query.error} />
+      {domainQuery.data && (
+        <div className="mb-2.5 flex flex-wrap items-center gap-2 rounded-xl bg-card px-3.5 py-2.5 text-xs">
+          <span className="font-medium text-muted-foreground">
+            {tr(`域名 ${domainQuery.data.query} 解析结果：`, `Resolved ${domainQuery.data.query}:`)}
+          </span>
+          {[...domainQuery.data.ipv4, ...domainQuery.data.ipv6].map((addr) => (
+            <button
+              key={addr}
+              type="button"
+              onClick={() =>
+                navigate({
+                  pathname: `/ip/${encodeURIComponent(addr)}`,
+                  search: location.search,
+                })
+              }
+            >
+              <Badge variant={addr === ip ? "default" : "outline"} className="cursor-pointer font-mono">
+                {addr}
+              </Badge>
+            </button>
+          ))}
+        </div>
+      )}
       {query.data?.fallback && !query.isFetching && (
         <Alert className="my-4">
           <AlertDescription>
@@ -151,7 +224,7 @@ export default function IpPage() {
           </AlertDescription>
         </Alert>
       )}
-      {query.isFetching && (
+      {(query.isFetching || domainQuery.isFetching) && (
         <p
           className="py-5 text-center text-[0.88rem] leading-[1.8] text-muted-foreground"
           role="status"
@@ -168,10 +241,28 @@ export default function IpPage() {
         />
       ) : (
         <div className={`${dossierTopClass} bg-card`}>
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-sm font-semibold">
-              {t("common.ipLookup")}
+              {tr("IP / 域名深度体检", "IP & Domain Deep Checkup")}
             </span>
+            <div className="flex items-center gap-1.5">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={detectingSelf}
+                onClick={detectMyIp}
+              >
+                <Crosshair className="size-3.5" />
+                {detectingSelf ? tr("探测中…", "Detecting…") : tr("检测本机 IP", "My Public IP")}
+              </Button>
+              <Button type="button" size="sm" variant="outline" asChild>
+                <Link to="/tools/batch">
+                  <Layers className="size-3.5" />
+                  {tr("批量检测", "Batch Check")}
+                </Link>
+              </Button>
+            </div>
           </div>
           {search}
           {recent}

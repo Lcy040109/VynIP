@@ -26,6 +26,12 @@ const WebRtcLeakPage = lazy(() => import("@/views/webrtc/leak-page"));
 const SpeedtestPage = lazy(() => import("@/views/network/speedtest"));
 const WhoisPage = lazy(() => import("@/views/whois"));
 const PolicyPage = lazy(() => import("@/views/policy"));
+const AiSuitePage = lazy(() => import("@/views/tools/ai-suite"));
+const BatchIpPage = lazy(() => import("@/views/tools/batch-ip"));
+const DnsToolPage = lazy(() => import("@/views/tools/dns-tool"));
+const TraceToolPage = lazy(() => import("@/views/tools/trace-tool"));
+const AsnToolPage = lazy(() => import("@/views/tools/asn-tool"));
+const NetworkSuitePage = lazy(() => import("@/views/tools/network-suite"));
 
 function Redirect({ to }: { to: string }) {
   const { search, hash } = useLocation();
@@ -70,6 +76,15 @@ export function App() {
           <Route path="speedtest" element={<SpeedtestPage />} />
           <Route path="ping" element={<PingPage />} />
           <Route path="status" element={<StatusPage />} />
+          <Route path="tools">
+            <Route index element={<Navigate replace to="/tools/suite" />} />
+            <Route path="ai" element={<AiSuitePage />} />
+            <Route path="batch" element={<BatchIpPage />} />
+            <Route path="dns" element={<DnsToolPage />} />
+            <Route path="trace" element={<TraceToolPage />} />
+            <Route path="asn" element={<AsnToolPage />} />
+            <Route path="suite" element={<NetworkSuitePage />} />
+          </Route>
           <Route path="browser">
             <Route
               index

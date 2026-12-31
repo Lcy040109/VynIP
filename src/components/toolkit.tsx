@@ -19,9 +19,11 @@ import { Eye, EyeOff } from "lucide-react";
 
 export function PageHeading({
   title,
+  description,
   privacy = false,
 }: {
   title: string;
+  description?: string;
   privacy?: boolean;
 }) {
   useEffect(() => {
@@ -31,11 +33,25 @@ export function PageHeading({
   }, [title]);
   return (
     <>
-      <h1 className="sr-only">{title}</h1>
-      {privacy && (
-        <div className="mb-2 flex items-center justify-end">
-          <PrivacyToggle />
+      {description ? (
+        <div className="mb-2 flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <h1 className="text-base font-semibold tracking-tight text-foreground">
+              {title}
+            </h1>
+            <p className="mt-0.5 text-xs text-muted-foreground">{description}</p>
+          </div>
+          {privacy && <PrivacyToggle />}
         </div>
+      ) : (
+        <>
+          <h1 className="sr-only">{title}</h1>
+          {privacy && (
+            <div className="mb-2 flex items-center justify-end">
+              <PrivacyToggle />
+            </div>
+          )}
+        </>
       )}
     </>
   );

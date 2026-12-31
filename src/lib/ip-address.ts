@@ -21,3 +21,18 @@ export function sameIp(left: unknown, right: unknown): boolean {
   const ip = normalizeIp(left);
   return ip !== null && ip === normalizeIp(right);
 }
+
+export function isValidIp(value: unknown): boolean {
+  return normalizeIp(value) !== null;
+}
+
+export function maskIp(ip: string): string {
+  const normalized = normalizeIp(ip);
+  if (!normalized) return ip;
+  if (normalized.includes(":")) {
+    const parts = normalized.split(":");
+    return `${parts.slice(0, 2).join(":")}:****:****`;
+  }
+  const parts = normalized.split(".");
+  return `${parts[0]}.${parts[1]}.*.*`;
+}

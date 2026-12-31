@@ -174,9 +174,17 @@ export const getOverseasIp = (signal?: AbortSignal) => getBrowserIp(4, signal);
  * only when it answers over the requested family. The origin has no IPv6,
  * so there is no IPv6-only host.
  */
-const IPBOT_ECHO = {
-  4: ["https://api4.ipbot.net", "https://api.ipbot.net"],
-  6: ["https://api.ipbot.net"],
+const BROWSER_IP_ECHO = {
+  4: [
+    { url: "https://api4.ipbot.net/api/me", source: "ipbot" },
+    { url: "https://api4.ipify.org?format=json", source: "ipify" },
+    { url: "https://api-ipv4.ip.sb/jsonip", source: "ip.sb" },
+  ],
+  6: [
+    { url: "https://api6.ipify.org?format=json", source: "ipify" },
+    { url: "https://api-ipv6.ip.sb/jsonip", source: "ip.sb" },
+    { url: "https://api.ipbot.net/api/me", source: "ipbot" },
+  ],
 } as const;
 
 export async function getBrowserIp(
@@ -185,10 +193,10 @@ export async function getBrowserIp(
 ): Promise<Geo> {
   const scoped = () =>
     signal
-      ? AbortSignal.any([signal, AbortSignal.timeout(3000)])
-      : AbortSignal.timeout(3000);
-  const attempts = IPBOT_ECHO[version].map(async (origin) => {
-    const data = await request<{ ip?: string }>(`${origin}/api/me`, {
+      ? AbortSignal.any([signal, AbortSignal.timeout(4000)])
+      : AbortSignal.timeout(4000);
+  const attempts = BROWSER_IP_ECHO[version].map(async (entry) => {
+    const data = await request<{ ip?: string }>(entry.url, {
       signal: scoped(),
       cache: "no-store",
       credentials: "omit",
@@ -196,7 +204,7 @@ export async function getBrowserIp(
     const ip = normalizeIp(data?.ip);
     if (!ip || (version === 6) !== ip.includes(":"))
       throw new Error(t("home.noValidIpObtained"));
-    return { ip, source: "ipbot" } satisfies Geo;
+    return { ip, source: entry.source } satisfies Geo;
   });
   try {
     return await Promise.any(attempts);

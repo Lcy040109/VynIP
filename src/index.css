@@ -148,9 +148,11 @@
   }
 }
 
-/* Shared brand color for both light and dark appearance. */
+/* Shared brand color for both light and dark appearance (VynIP Blue -> Cyan). */
 :root {
-  --primary: oklch(0.5645 0.163 253.27);
+  --brand-blue: #0066ff;
+  --brand-cyan: #00b8d4;
+  --primary: oklch(0.54 0.21 255);
   --primary-foreground: #fff;
   --ring: var(--primary);
   --sidebar-primary: var(--primary);

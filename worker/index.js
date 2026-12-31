@@ -12,6 +12,27 @@ import services from "./services.json";
 import { directServiceStatus } from "./status.js";
 import { tlsFingerprint } from "./tls-fingerprint.js";
 import { directLookupRegistration, registrationTarget } from "./whois.js";
+import {
+  batchIpCheck,
+  fullIpCheckup,
+  resilientGeoIp,
+  resolveDomainToIps,
+} from "./sources/ip-intel.js";
+import {
+  getTraceResult,
+  HIGH_ENTROPY_HINTS,
+  inspectRequestSignals,
+  lookupAsnDetail,
+  queryDnsRecords,
+  runTcping,
+  startTraceMeasurement,
+} from "./sources/net-tools.js";
+import { getSourcesHealth } from "./sources/registry.js";
+import {
+  handleVynboxEgress,
+  handleVynboxHealth,
+  handleVynboxInspect,
+} from "./sources/vynbox.js";
 
 /** @type {ExportedHandler<Env>} */
 export default {
@@ -59,7 +80,11 @@ export default {
         throw new HttpError(429, "请求过于频繁，请一分钟后重试");
       if (path === "/dns" || path.startsWith("/dns/"))
         throw new HttpError(404, "接口不存在");
-      const isAction = path === "/ping/start";
+      const isAction =
+        path === "/ping/start" ||
+        path === "/ip/batch" ||
+        path === "/tools/trace/start" ||
+        path === "/tools/tcping";
       if (
         (isAction && request.method !== "POST") ||
         (!isAction && request.method !== "GET")
@@ -67,6 +92,68 @@ export default {
         throw new HttpError(405, "不支持此请求方法");
       if (path === "/browser/tls-fingerprint")
         return json(tlsFingerprint(request));
+      if (path === "/browser/headers") {
+        const signals = await inspectRequestSignals(request);
+        return Response.json(signals, {
+          headers: {
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+            "Accept-CH": HIGH_ENTROPY_HINTS,
+            Vary: "Sec-CH-UA, Sec-CH-UA-Platform, Sec-CH-UA-Arch",
+          },
+        });
+      }
+      if (path === "/health/sources")
+        return json({ sources: getSourcesHealth(), timestamp: new Date().toISOString() });
+      if (path === "/v1/vynbox/health") return handleVynboxHealth();
+      if (path === "/v1/vynbox/egress") return await handleVynboxEgress(request, env);
+      if (path.startsWith("/v1/vynbox/inspect/"))
+        return await handleVynboxInspect(decodeURIComponent(path.slice(19)), env);
+      if (path.startsWith("/resolve/")) {
+        const domain = decodeURIComponent(path.slice(9));
+        return await cachedJson(
+          new URL(`/api/resolve/${encodeURIComponent(domain.toLowerCase())}`, url.origin),
+          120,
+          () => resolveDomainToIps(domain),
+        );
+      }
+      if (path.startsWith("/ip/checkup/")) {
+        const rawTarget = decodeURIComponent(path.slice(12));
+        return await cachedJson(
+          new URL(`/api/ip/checkup/${encodeURIComponent(rawTarget.toLowerCase())}`, url.origin),
+          120,
+          () => fullIpCheckup(rawTarget, env),
+          (data) => Boolean(data?.ip && data?.score),
+        );
+      }
+      if (path === "/ip/batch") {
+        const input = await inputJson(request);
+        return json(await batchIpCheck(input.ips, env));
+      }
+      if (path === "/tools/dns") {
+        const name = url.searchParams.get("name") ?? "";
+        const type = url.searchParams.get("type") ?? "A";
+        const resolver = url.searchParams.get("resolver") ?? "cloudflare";
+        return json(await queryDnsRecords({ name, type, resolver }));
+      }
+      if (path.startsWith("/tools/asn/")) {
+        const asn = decodeURIComponent(path.slice(11));
+        return await cachedJson(
+          new URL(`/api/tools/asn/${encodeURIComponent(asn.toUpperCase())}`, url.origin),
+          1800,
+          () => lookupAsnDetail(asn),
+        );
+      }
+      if (path === "/tools/trace/start") {
+        const input = await inputJson(request);
+        return json(await startTraceMeasurement(input, env));
+      }
+      if (path.startsWith("/tools/trace/result/"))
+        return json(await getTraceResult(path.slice(20), env));
+      if (path === "/tools/tcping") {
+        const input = await inputJson(request);
+        return json(await runTcping(input, env));
+      }
       if (path === "/browser/challenges")
         return json(challengeConfig(env, url.hostname));
       if (path.startsWith("/icons/"))
@@ -98,7 +185,7 @@ export default {
         return await cachedJson(
           new URL(`/api/geoip/${encodeURIComponent(ip)}`, url.origin),
           3600,
-          () => geoIp(ip, env),
+          () => resilientGeoIp(ip, env),
         );
       }
       if (path.startsWith("/ip/network/")) {

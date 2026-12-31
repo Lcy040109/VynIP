@@ -45,6 +45,15 @@ export const pageTabs: Partial<
   ],
 };
 
+export const toolRoutes = [
+  "ai",
+  "batch",
+  "dns",
+  "trace",
+  "asn",
+  "suite",
+] as const;
+
 /** Other first-level pages. */
 export const secondaryRoutes = [
   "/",
@@ -53,6 +62,7 @@ export const secondaryRoutes = [
   "/ping",
   "/status",
   ...browserChecks.map((page) => `/browser/${page}`),
+  ...toolRoutes.map((page) => `/tools/${page}`),
 ] as const;
 
 /** Old paths that still resolve; `:ip` is carried over when present. */

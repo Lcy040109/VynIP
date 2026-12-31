@@ -14,7 +14,7 @@
   <img src="https://img.shields.io/badge/Cloudflare-Workers%20%2F%20Pages-F38020?style=flat-square&logo=cloudflareworkers&logoColor=white" alt="Cloudflare Workers" />
 </p>
 
-**中文** · [English](README.en.md) · [官方网站](https://ip.040130.xyz/) · [部署与配置](docs/deploy.md) · [更新日志](CHANGELOG.md)
+**中文** · [English](README.en.md) · [官方网站](https://ip.040130.xyz/) · [部署与配置](docs/deploy.md) · [VynBox API 文档](docs/vynbox-api.md) · [更新日志](CHANGELOG.md) · [第三方声明](THIRD_PARTY_NOTICES.md)
 
 </div>
 
@@ -33,14 +33,15 @@
   </tr>
 </table>
 
-## 核心功能
+## VynIP 2.0 核心功能
 
-- **当前 IP 与网络概览**：国内 / 海外 IPv4 与 IPv6 出口检测、归属地、ISP 运营商、ASN、IP 类型与信誉分、地图展示及一键隐私打码
-- **指定 IP 深度查询**：地理位置、多数据源对比、ASN 与 BGP 路由拓扑、信誉与风险画像、RDAP 信息
-- **安全与隐私泄漏检测**：DNS 泄漏检测、WebRTC 泄漏检测、浏览器指纹检测、浏览器环境一致性与自动化特征检测
-- **网络解锁与分流检测**：AI 服务（ChatGPT、Claude 等）、流媒体与国内外常见网站连通性、响应延迟及分流出口识别
-- **网络诊断工具**：Cloudflare 边缘下载 / 上传测速与负载延迟、全球多节点 Ping、WHOIS / RDAP 查询、主流平台官方服务状态聚合
-- **多端与国际化**：桌面端 / 平板 / 移动端自适应布局，支持中英文切换、浅色 / 深色主题与浏览器原生 WebMCP
+- **IP 与域名深度体检**：支持本机 IP、指定 IPv4/IPv6 与域名解析查询；提供多源地理交叉核验、RDAP 原生/广播 IP 分析、单/双 ISP 判定、网络用途类型、RIR/CIDR/BGP/RPKI/PTR、6 源 DNSBL 黑名单、Tor 出口校验、公开可核验的 **VynIP 2.0 纯净度与风险评分（0–100）**、批量 IP 体检（最多 20 个）及 Markdown/JSON 隐私打码报告导出
+- **网络分流与双栈出口**：国内 / 海外 IPv4 与 IPv6 出口检测、国内外常见网站实际分流出口汇总、直连与代理差异分析及实时连通性延迟
+- **AI 专项检测中心（14 平台）**：覆盖 ChatGPT、Codex、Claude、Claude Code、Gemini、Antigravity、Grok、Perplexity、Cursor、GitHub Copilot、DeepSeek、Kimi、通义千问、WorkBuddy；严格区分网络可达性、官方服务状态、官方开放地区与账号资格
+- **浏览器指纹与隐私画像**：本地计算 Canvas、WebGL、AudioContext、字体与 FingerprintJS 指纹（不长期存储），联动服务端 Client Hints（`Accept-CH`）、JA3/JA4 TLS、HTTP 协议、DNS 泄漏、WebRTC 泄漏、IPv6 EUI-64 与时区/头部矛盾分析
+- **流媒体与全套网络诊断工具**：Netflix / Disney+ / YouTube 等流媒体网络可用性、Cloudflare/CDN 节点雷达、IPv6 双栈自检、DoH DNS 记录查询与公共 DNS 测速、全球 Ping、全球路由追踪（MTR）、真实 TCPing、ASN 查询、WHOIS / RDAP、网速测试与 44 项官方服务运行状态
+- **独立多源架构与 VynBox API**：直连官方公开数据源，支持并行查询、自动故障切换与健康监控（`/api/health/sources`）；提供标准化 **[VynBox 集成 API](docs/vynbox-api.md)**（`/api/v1/vynbox/*`）
+- **纯绿色无广告 & 多端适配**：桌面端 / 平板 / 移动端自适应，中英文切换，浅色 / 深色 / 跟随系统主题，原生 WebMCP 支持
 
 > 检测结果依赖第三方公开服务与当前网络环境，仅供参考；不会使用模拟或伪造数据。
 

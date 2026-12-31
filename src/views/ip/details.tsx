@@ -14,6 +14,7 @@ import { cn } from "@/lib/utils";
 import { hideIpAtom } from "@/store/privacy";
 import { useAtom } from "jotai";
 import { Crown, Eye, EyeOff, ShieldAlert } from "lucide-react";
+import { IpCheckupPanel } from "./checkup-panel";
 import { IpFacts } from "./field-help";
 import { threatLabels, type IpbotLookup } from "./ipbot";
 import { IpLatency } from "./latency";
@@ -424,6 +425,7 @@ export function IpDetails({
           }
         />
       </div>
+      <IpCheckupPanel ip={d.ip} />
       <IpLatency measurement={inbound} />
       <div className={factColumnsClass}>
         {!!d.related_domains?.length && (

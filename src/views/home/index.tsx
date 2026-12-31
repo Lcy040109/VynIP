@@ -13,6 +13,8 @@ import { testConnectivity } from "@/views/link/api";
 import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { RotateCw } from "lucide-react";
 import { getGeo, getDomesticIp, getOverseasIp } from "./api";
+import { HomeDualStackPurity } from "./components/home-dualstack-purity";
+import { HomeLookupHero } from "./components/home-lookup-hero";
 import { IpOverviewCard } from "./components/ip-overview-card";
 import { PagePortrait } from "./page-portrait";
 import { AiAccessSummary, PlatformSummary } from "./platform-summary";
@@ -166,6 +168,7 @@ export function HomePage() {
           </Button>
         </div>
       </div>
+      <HomeLookupHero />
       <div className={homeIpOverviewClass}>
         {cards.map(({ query, data, version, label }) => (
           <IpOverviewCard
@@ -179,6 +182,7 @@ export function HomePage() {
           />
         ))}
       </div>
+      <HomeDualStackPurity primaryIp={probes[1]?.data?.ip ?? probes[0]?.data?.ip} />
       <div className={homeNetworkOverviewClass}>
         <AiAccessSummary />
         <Card>
@@ -218,8 +222,8 @@ export function HomePage() {
         </Card>
       </div>
       <SplitResults summary />
-      <PlatformSummary />
       <PagePortrait />
+      <PlatformSummary />
     </div>
   );
 }

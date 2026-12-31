@@ -2,16 +2,23 @@ import { Link } from "react-router-dom";
 import { SiteLogo } from "@/components/site-logo";
 import { Card, CardContent } from "@/components/ui/card";
 import { t } from "@/i18n";
+import { tr } from "@/lib/tr";
 import {
   Activity,
   FileSearch,
   Fingerprint,
   Gauge,
   Globe,
+  Layers,
   LockKeyholeOpen,
+  Network,
   Radar,
+  Route,
   Search,
+  Server,
   ShieldAlert,
+  Sparkles,
+  Tv,
   Webcam,
 } from "lucide-react";
 
@@ -102,6 +109,42 @@ export function HomeShortcuts() {
       label: t("navigation.serviceStatus"),
       description: t("home.viewPlatformIncidentsAndServiceUpdates"),
       icon: Activity,
+    },
+    {
+      path: "/tools/ai",
+      label: tr("AI 14 平台检测", "AI 14 Platforms"),
+      description: tr("ChatGPT / Codex / Claude / Gemini / Cursor / Copilot 等 14 平台专项检测", "14 AI platform diagnostics"),
+      icon: Sparkles,
+    },
+    {
+      path: "/tools/suite",
+      label: tr("流媒体 / IPv6", "Streaming & IPv6"),
+      description: tr("Netflix / Disney+ / YouTube、Cloudflare CDN 雷达与 IPv6 双栈测试", "Streaming, CDN radar & IPv6 test"),
+      icon: Tv,
+    },
+    {
+      path: "/tools/batch",
+      label: tr("批量 IP 体检", "Batch IP Check"),
+      description: tr("一次检测最多 20 个 IP 的纯净度、风险与 DNSBL 状态", "Batch check up to 20 IPs"),
+      icon: Layers,
+    },
+    {
+      path: "/tools/dns",
+      label: tr("DNS 查询与测速", "DNS & Speed"),
+      description: tr("DoH DNS 记录查询与公共 DNS 节点响应速度测试", "DoH DNS lookup & resolver speed test"),
+      icon: Server,
+    },
+    {
+      path: "/tools/trace",
+      label: tr("路由追踪 / TCPing", "Trace & TCPing"),
+      description: tr("全球 MTR 路由追踪与真实 TCP 端口握手延迟检测", "Global MTR traceroute & TCPing"),
+      icon: Route,
+    },
+    {
+      path: "/tools/asn",
+      label: tr("ASN 查询", "ASN Lookup"),
+      description: tr("查询 ASN 归属、IPv4/IPv6 宣告前缀与上下游邻居", "ASN holder, prefixes & BGP neighbors"),
+      icon: Network,
     },
   ];
   return (
